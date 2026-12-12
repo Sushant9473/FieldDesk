@@ -11,30 +11,40 @@ export function whatsappNumber(phone = "") {
   return digits.length >= 11 ? digits : "";
 }
 
-export const invoiceNumber = (job) => "INV-" + job.seq;
-
-export function Invoice({ job, profile, company, reports, day }) {
+// One printable layout for invoices (a job) and quotations (a quote).
+export function Invoice({ job, quote, profile, company, busy, onIssue }) {
   const [interstate, setInterstate] = useState(false);
-  const rate = profile.gstRate,
+  const doc = job || quote,
+    isQuote = !job,
+    rate = profile.gstRate,
     taxed = rate > 0,
-    t = invoiceTotals(job.value, rate, interstate),
-    balance = due(job),
+    t = invoiceTotals(doc.value, rate, interstate),
+    balance = isQuote ? 0 : due(job),
     seller = profile.legalName || company,
-    done = reports.find((a) => a.job === job.id && a.review === "Approved"),
-    issued = done?.date || (job.date <= day ? job.date : day);
+    title = isQuote
+      ? "Quotation"
+      : taxed && profile.gstin
+        ? "Tax invoice"
+        : "Invoice",
+    number = isQuote ? doc.id : job.invoiceNo || "Draft",
+    issued = isQuote ? doc.issued : job.invoiceDate;
   const message = [
-    `${taxed && profile.gstin ? "Tax invoice" : "Invoice"} ${invoiceNumber(job)} from ${seller}`,
-    `${job.service} at ${job.address}`,
-    `Total ${money(t.total)} · Paid ${money(job.paid)} · Balance due ${money(balance)}` +
-      (job.dueDate && balance > 0 ? ` by ${date(job.dueDate, true)}` : ""),
+    `${title} ${number} from ${seller}`,
+    `${doc.service} at ${doc.address}`,
+    isQuote
+      ? `Amount ${money(t.total)}` +
+        (doc.validUntil ? ` · Valid until ${date(doc.validUntil, true)}` : "")
+      : `Total ${money(t.total)} · Paid ${money(job.paid)} · Balance due ${money(balance)}` +
+        (job.dueDate && balance > 0 ? ` by ${date(job.dueDate, true)}` : ""),
     profile.invoiceNote,
   ]
     .filter(Boolean)
     .join("\n");
-  const phone = whatsappNumber(job.phone);
+  const phone = whatsappNumber(doc.phone);
+  const draft = !isQuote && !job.invoiceNo;
   return (
     <>
-      <article className="invoice" aria-label="Invoice">
+      <article className="invoice" aria-label={title}>
         <div className="invoiceHead between wrap">
           <div>
             <h2>{seller}</h2>
@@ -43,25 +53,28 @@ export function Invoice({ job, profile, company, reports, day }) {
             {profile.gstin && <p>GSTIN · {profile.gstin}</p>}
           </div>
           <div className="invoiceMeta">
-            <h3>{taxed && profile.gstin ? "Tax invoice" : "Invoice"}</h3>
+            <h3>{draft ? "Draft " + title.toLowerCase() : title}</h3>
             <p>
-              <b>{invoiceNumber(job)}</b>
+              <b>{number}</b>
             </p>
-            <p>Date · {date(issued, true)}</p>
-            {job.dueDate && <p>Due · {date(job.dueDate, true)}</p>}
-            <p>Job · {job.id}</p>
+            {issued && <p>Date · {date(issued, true)}</p>}
+            {isQuote && doc.validUntil && (
+              <p>Valid until · {date(doc.validUntil, true)}</p>
+            )}
+            {!isQuote && job.dueDate && <p>Due · {date(job.dueDate, true)}</p>}
+            {!isQuote && <p>Job · {job.id}</p>}
           </div>
         </div>
         <section>
-          <small>Bill to</small>
+          <small>{isQuote ? "Prepared for" : "Bill to"}</small>
           <p>
-            <b>{job.accountName || job.customer}</b>
+            <b>{doc.accountName || doc.customer}</b>
           </p>
-          <p>{job.address}</p>
-          {(job.contact || job.phone) && (
-            <p>{[job.contact, job.phone].filter(Boolean).join(" · ")}</p>
+          <p>{doc.address}</p>
+          {(doc.contact || doc.phone) && (
+            <p>{[doc.contact, doc.phone].filter(Boolean).join(" · ")}</p>
           )}
-          {job.gstin && <p>GSTIN · {job.gstin}</p>}
+          {doc.gstin && <p>GSTIN · {doc.gstin}</p>}
         </section>
         <table>
           <thead>
@@ -73,10 +86,20 @@ export function Invoice({ job, profile, company, reports, day }) {
           <tbody>
             <tr>
               <td>
-                {job.service} · {job.address}
-                {job.visit && " · Visit " + job.visit}
-                <br />
-                <small>Scheduled {date(job.date, true)}</small>
+                {doc.service} · {doc.address}
+                {doc.visit && " · Visit " + doc.visit}
+                {isQuote && doc.notes && (
+                  <>
+                    <br />
+                    <span className="note">{doc.notes}</span>
+                  </>
+                )}
+                {!isQuote && (
+                  <>
+                    <br />
+                    <small>Scheduled {date(job.date, true)}</small>
+                  </>
+                )}
               </td>
               <td className="num">{money(taxed ? t.taxable : t.total)}</td>
             </tr>
@@ -111,18 +134,28 @@ export function Invoice({ job, profile, company, reports, day }) {
               <td>Total</td>
               <td className="num">{money(t.total)}</td>
             </tr>
-            <tr>
-              <td>Paid</td>
-              <td className="num">{money(job.paid)}</td>
-            </tr>
-            <tr className="total">
-              <td>Balance due</td>
-              <td className="num">{money(balance)}</td>
-            </tr>
+            {!isQuote && (
+              <>
+                <tr>
+                  <td>Paid</td>
+                  <td className="num">{money(job.paid)}</td>
+                </tr>
+                <tr className="total">
+                  <td>Balance due</td>
+                  <td className="num">{money(balance)}</td>
+                </tr>
+              </>
+            )}
           </tfoot>
         </table>
         {profile.invoiceNote && <p className="note">{profile.invoiceNote}</p>}
       </article>
+      {draft && (
+        <p className="notice noPrint">
+          Issue a number before sending. Numbers run in order for each financial
+          year (April to March) and are never reused.
+        </p>
+      )}
       <div className="row wrap noPrint">
         {taxed && (
           <label className="row">
@@ -134,11 +167,19 @@ export function Invoice({ job, profile, company, reports, day }) {
             Customer in another state (IGST)
           </label>
         )}
-        <button className="btn primary" onClick={() => window.print()}>
+        {draft && onIssue && (
+          <button className="btn primary" disabled={busy} onClick={onIssue}>
+            Issue invoice number
+          </button>
+        )}
+        <button
+          className={"btn" + (draft ? "" : " primary")}
+          onClick={() => window.print()}
+        >
           <Printer size={16} />
           Print or save PDF
         </button>
-        {phone && (
+        {phone && !draft && (
           <a
             className="btn"
             href={

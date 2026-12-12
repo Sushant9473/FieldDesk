@@ -3,6 +3,7 @@ import {
   model,
   profileOf,
   repeatDate,
+  financialYear,
   gstRates,
   expenseCategories,
   due,
@@ -303,6 +304,44 @@ export function apply(records, me, a, photos, lastJob = 1000, sample = false) {
       .parse(a);
     data.services = [...new Set(data.services)];
     put({ kind: "profile", id: "profile", ...data });
+  } else if (a.type === "quote") {
+    check(owner);
+    const old = a.id ? get(a.id, "quote") : null;
+    if (a.remove === true) {
+      check(old);
+      check(old.status !== "Accepted", "This quote is already a job.");
+      put({ id: old.id, kind: "deleted" });
+    } else if (a.status !== undefined) {
+      check(old);
+      const status = z.enum(["Open", "Sent", "Declined"]).parse(a.status);
+      check(old.status !== "Accepted", "This quote is already a job.");
+      put({ ...old, status });
+    } else {
+      check(!old || old.status !== "Accepted", "This quote is already a job.");
+      const data = z
+        .object({
+          customer: txt,
+          address: txt,
+          contact: z.string().trim().max(150).default(""),
+          phone,
+          gstin,
+          service: service(old?.service),
+          value: amount,
+          notes: note,
+          validUntil: z.union([date, z.literal("")]).default(""),
+        })
+        .parse(a);
+      const counter = records.quotes,
+        seq = old?.seq || (counter?.kind === "counter" ? counter.n : 1000) + 1;
+      put({
+        ...(old || { status: "Open", created: at, issued: day }),
+        ...data,
+        kind: "quote",
+        seq,
+        id: "Q-" + seq,
+      });
+      if (!old) put({ kind: "counter", id: "quotes", n: seq });
+    }
   } else if (a.type === "expense") {
     check(owner);
     if (a.remove === true) {
@@ -350,6 +389,15 @@ export function apply(records, me, a, photos, lastJob = 1000, sample = false) {
     checkSlot(data);
     identify(data);
     const first = Math.max(jobs[0]?.seq || 1000, lastJob) + 1;
+    if (a.quote) {
+      const quote = get(a.quote, "quote");
+      check(
+        ["Open", "Sent"].includes(quote.status),
+        "This quote was already accepted or declined.",
+      );
+      put({ ...quote, status: "Accepted", job: "FD-" + first });
+      data.quote = quote.id;
+    }
     const booked = [...jobs];
     for (let n = 0; n < visits; n++) {
       const seq = first + n,
@@ -396,7 +444,17 @@ export function apply(records, me, a, photos, lastJob = 1000, sample = false) {
       });
       j.paid = Math.round((j.paid + n) * 100) / 100;
     };
-    if (a.type === "payment") {
+    if (a.type === "invoice") {
+      // Numbers run per financial year and are never reused, even after a deletion.
+      check(manager);
+      check(!j.invoiceNo, "This job already has an invoice number.");
+      const fy = financialYear(day),
+        counter = records["invoices-" + fy],
+        n = (counter?.kind === "counter" ? counter.n : 0) + 1;
+      put({ kind: "counter", id: "invoices-" + fy, n });
+      j.invoiceNo = "INV/" + fy + "/" + String(n).padStart(4, "0");
+      j.invoiceDate = day;
+    } else if (a.type === "payment") {
       check(manager && j.status !== "In review");
       pay(
         amount.parse(a.amount),

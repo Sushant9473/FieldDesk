@@ -24,7 +24,7 @@ export async function compress(file) {
 }
 export function workbook(data, write = download, origin = location.origin) {
   const { records: r, day } = data,
-    { jobs, reports, people, payments, items } = model(r),
+    { jobs, reports, people, payments, items, expenses, quotes } = model(r),
     name = (id) => actorName(r, id),
     list = (lines) =>
       lines
@@ -60,6 +60,10 @@ export function workbook(data, write = download, origin = location.origin) {
         "Contact",
         "Phone",
         "Customer account",
+        "Customer GSTIN",
+        "Invoice number",
+        "Invoice date",
+        "Contract",
       ],
       ...jobs.map((j) => [
         j.id,
@@ -83,6 +87,10 @@ export function workbook(data, write = download, origin = location.origin) {
         j.contact,
         j.phone,
         j.accountName || j.customer,
+        j.gstin,
+        j.invoiceNo,
+        j.invoiceDate,
+        j.contract ? j.contract + " · " + j.visit : "",
       ]),
     ],
     Reports: [
@@ -182,6 +190,7 @@ export function workbook(data, write = download, origin = location.origin) {
       [
         "Name",
         "Username",
+        "Phone",
         "Role",
         "Supervisor",
         "Status",
@@ -196,6 +205,7 @@ export function workbook(data, write = download, origin = location.origin) {
         return [
           p.name,
           p.username,
+          p.phone,
           p.role,
           name(p.supervisor),
           p.active ? "Active" : "Inactive",
@@ -206,8 +216,50 @@ export function workbook(data, write = download, origin = location.origin) {
       }),
     ],
     Materials: [
-      ["Item", "Unit", "Stock", "Required", "Shortage"],
-      ...items.map((i) => [i.name, i.unit, i.stock, i.required, short(i)]),
+      ["Item", "Unit", "Stock", "Required", "Shortage", "Unit cost (INR)"],
+      ...items.map((i) => [
+        i.name,
+        i.unit,
+        i.stock,
+        i.required,
+        short(i),
+        i.cost,
+      ]),
+    ],
+    Expenses: [
+      ["Date", "Category", "Amount (INR)", "Job ID", "Note", "Expense ID"],
+      ...expenses.map((e) => [
+        e.date,
+        e.category,
+        e.amount,
+        e.job,
+        e.note,
+        e.id,
+      ]),
+    ],
+    Quotes: [
+      [
+        "Quote",
+        "Customer",
+        "Address",
+        "Service",
+        "Amount (INR)",
+        "Valid until",
+        "Status",
+        "Job ID",
+        "Created",
+      ],
+      ...quotes.map((x) => [
+        x.id,
+        x.customer,
+        x.address,
+        x.service,
+        x.value,
+        x.validUntil,
+        x.status,
+        x.job,
+        x.issued,
+      ]),
     ],
   };
   const xml = (s) =>

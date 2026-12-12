@@ -57,6 +57,7 @@ export default function Dialog({ panel, ctx }) {
       supers,
       profile,
       expenses,
+      quotes,
       data,
       day,
       go,
@@ -75,7 +76,12 @@ export default function Dialog({ panel, ctx }) {
       load,
       workbook,
     } = ctx;
-  const obj = r[id] || {},
+  // "Convert to job" opens a new job prefilled from an open quote.
+  const fromQuote =
+    type === "job" && !id && typeof extra === "string" && extra.startsWith("Q-")
+      ? quotes.find((x) => x.id === extra)
+      : null;
+  const obj = r[id] || fromQuote || {},
     j = obj,
     supervisors = supers.filter((p) => p.active);
   const [sup, supervise] = useState(obj.supervisor || supervisors[0]?.id || ""),
@@ -91,7 +97,7 @@ export default function Dialog({ panel, ctx }) {
     [stock, setStock] = useState(obj.stock ?? 0),
     [slot, setSlot] = useState({
       id,
-      date: j.date || extra || day,
+      date: (!fromQuote && j.date) || (fromQuote ? day : extra) || day,
       time: j.time || "10:00",
       technician: j.technician || "",
     }),
@@ -103,7 +109,9 @@ export default function Dialog({ panel, ctx }) {
   const selected = accounts.find((a) => a.key === account);
   const existingSite =
     selected?.sites.get(site) ||
-    (id && type === "job" && account === customerKey(j) && !site ? j : null);
+    (id && type === "job" && account === customerKey(j) && !site
+      ? j
+      : fromQuote);
   const changedSlot =
     !id ||
     j.technician !== slot.technician ||
@@ -153,9 +161,12 @@ export default function Dialog({ panel, ctx }) {
             : "Received this month",
     activate: "Start live workspace",
     business: "Business details",
+    quote: id ? "Edit quote" : "New quote",
+    quoteDetails: id || "Quote",
     expense: "Add expense",
     expenseDetails: "Expense",
     invoice: j.id ? "Invoice · " + j.id : "Invoice",
+    ...(fromQuote ? { job: "New job from " + fromQuote.id } : {}),
   }[type];
   const editable = !tech && !["Completed", "In review"].includes(j.status);
   const desc = (lines) =>
@@ -186,6 +197,7 @@ export default function Dialog({ panel, ctx }) {
         supervisor: sup,
         plan: lines,
         override: bookings.map((x) => x.id).sort(),
+        ...(fromQuote ? { quote: fromQuote.id } : {}),
       });
     if (type === "payment") a.id = job;
     if (type === "person")
@@ -297,6 +309,7 @@ export default function Dialog({ panel, ctx }) {
             "collections",
             "invoice",
             "expenseDetails",
+            "quoteDetails",
           ].includes(type)
         )
           close();
@@ -1324,10 +1337,179 @@ export default function Dialog({ panel, ctx }) {
               job={j}
               profile={profile}
               company={data.company}
-              reports={reports}
-              day={day}
+              busy={busy}
+              onIssue={() => save({ type: "invoice", id })}
             />
           )}
+          {type === "quote" &&
+            owner &&
+            form(
+              id ? "Save quote" : "Create quote",
+              <>
+                <Field
+                  full
+                  label="Customer"
+                  name="customer"
+                  maxLength={150}
+                  defaultValue={obj.customer}
+                  list="customers"
+                />
+                <datalist id="customers">
+                  {[...new Set(jobs.map((x) => x.customer))].map((n) => (
+                    <option value={n} key={n} />
+                  ))}
+                </datalist>
+                <Field
+                  full
+                  label="Site address"
+                  name="address"
+                  maxLength={150}
+                  defaultValue={obj.address}
+                />
+                <Field
+                  label="Contact (optional)"
+                  name="contact"
+                  maxLength={150}
+                  required={false}
+                  defaultValue={obj.contact}
+                />
+                <Field
+                  label="Phone (optional)"
+                  name="phone"
+                  type="tel"
+                  maxLength={24}
+                  required={false}
+                  defaultValue={obj.phone}
+                />
+                <Pick
+                  label="Service type"
+                  name="service"
+                  values={
+                    obj.service && !profile.services.includes(obj.service)
+                      ? [...profile.services, obj.service]
+                      : profile.services
+                  }
+                  defaultValue={obj.service}
+                />
+                <Field
+                  label="Customer GSTIN (optional)"
+                  name="gstin"
+                  maxLength={15}
+                  required={false}
+                  defaultValue={obj.gstin}
+                />
+                <Field
+                  label="Amount (₹)"
+                  name="value"
+                  type="number"
+                  min="0"
+                  step=".01"
+                  defaultValue={obj.value}
+                />
+                <Field
+                  label="Valid until (optional)"
+                  name="validUntil"
+                  type="date"
+                  required={false}
+                  min={day}
+                  defaultValue={obj.validUntil}
+                />
+                <Field full label="Scope of work (optional)" required={false}>
+                  <textarea
+                    name="notes"
+                    maxLength={1800}
+                    defaultValue={obj.notes}
+                    placeholder="What is included, equipment, timeline"
+                  />
+                </Field>
+                <p className="full">
+                  The amount is what the customer pays, including GST at your
+                  rate in Business details.
+                </p>
+              </>,
+            )}
+          {type === "quoteDetails" &&
+            owner &&
+            (() => {
+              const x = quotes.find((q) => q.id === id);
+              if (!x) return <p>This quote was removed.</p>;
+              const live = ["Open", "Sent"].includes(x.status);
+              return (
+                <>
+                  <div className="between">
+                    <Badge value={x.status} />
+                    {x.job && (
+                      <button
+                        className="link"
+                        onClick={() => open("details", x.job)}
+                      >
+                        Open job {x.job}
+                      </button>
+                    )}
+                  </div>
+                  <Invoice quote={x} profile={profile} company={data.company} />
+                  {live && (
+                    <div className="row wrap">
+                      <button
+                        className="btn primary"
+                        onClick={() => open("job", null, x.id)}
+                      >
+                        Accept and create job
+                      </button>
+                      <button
+                        className="btn"
+                        onClick={() => open("quote", x.id)}
+                      >
+                        Edit quote
+                      </button>
+                      {x.status === "Open" && (
+                        <button
+                          className="btn"
+                          disabled={busy}
+                          onClick={() =>
+                            save({ type: "quote", id: x.id, status: "Sent" })
+                          }
+                        >
+                          Mark as sent
+                        </button>
+                      )}
+                      <button
+                        className="btn"
+                        disabled={busy}
+                        onClick={() =>
+                          save({ type: "quote", id: x.id, status: "Declined" })
+                        }
+                      >
+                        Mark declined
+                      </button>
+                    </div>
+                  )}
+                  {x.status === "Declined" && (
+                    <button
+                      className="btn"
+                      disabled={busy}
+                      onClick={() =>
+                        save({ type: "quote", id: x.id, status: "Open" })
+                      }
+                    >
+                      Reopen quote
+                    </button>
+                  )}
+                  {x.status !== "Accepted" && (
+                    <button
+                      className="btn removeLink"
+                      disabled={busy}
+                      onClick={() =>
+                        save({ type: "quote", id: x.id, remove: true })
+                      }
+                    >
+                      <Trash2 size={16} />
+                      Delete quote
+                    </button>
+                  )}
+                </>
+              );
+            })()}
           {type === "business" &&
             owner &&
             form(

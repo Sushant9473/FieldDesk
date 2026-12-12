@@ -37,6 +37,6 @@ Open an existing profile in Team, a material in Materials or a job in Jobs to fi
 
 ## Backups and release
 
-The owner can download five-sheet Excel reports or a JSON snapshot with change history. These contain private business data. Photo links require authorized access. The operator backup additionally includes the photo files and account verifiers. Keep encrypted archives separate from their keys. Existing copies survive record deletion until their retention period ends.
+The owner can download seven-sheet Excel reports (jobs, reports, payments, team, materials, expenses and quotes) or a JSON snapshot with change history. These contain private business data. Photo links require authorized access. The operator backup additionally includes the photo files and account verifiers. Keep encrypted archives separate from their keys. Existing copies survive record deletion until their retention period ends.
 
 The [operator guide](docs/DEVELOPMENT.md) covers installation, local verification, releases, encrypted backups, isolated restore drills and emergency owner recovery. For development use Node 24, run \`npm ci\`, \`npm run setup:local\` and \`npm run dev\`. Use \`npm run verify\` before release. This version requires D1 migration 0003 before serving the new client.

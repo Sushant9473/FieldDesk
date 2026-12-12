@@ -92,6 +92,7 @@ export function model(records) {
     payments,
     reports,
     expenses: get("expense").sort((a, b) => b.date.localeCompare(a.date)),
+    quotes: get("quote").sort((a, b) => b.seq - a.seq),
     profile: profileOf(records),
     techs: people.filter((p) => p.role === "Technician"),
     supers: people.filter((p) => p.role === "Supervisor"),
@@ -413,4 +414,11 @@ export function jobProfit(records, job, reports, expenses) {
     expenses: spent,
     profit: paise(job.value - materials - spent),
   };
+}
+
+// Indian financial year, April to March: 2026-04-01 → "2026-27".
+export function financialYear(day) {
+  const [y, m] = day.split("-").map(Number);
+  const start = m >= 4 ? y : y - 1;
+  return start + "-" + String((start + 1) % 100).padStart(2, "0");
 }

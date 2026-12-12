@@ -334,6 +334,12 @@ try {
   await click("Jobs");
   await row();
   await click("Invoice");
+  assert.match(await p.locator(".invoice").innerText(), /Draft tax invoice/);
+  await click("Issue invoice number");
+  await p
+    .locator(".invoice")
+    .filter({ hasText: /INV\/\d{4}-\d{2}\/0001/ })
+    .waitFor();
   const invoice = await p.locator(".invoice").innerText();
   for (const text of [
     /Tax invoice/,
@@ -350,6 +356,19 @@ try {
   await click("Reports");
   await click("Profit");
   assert.match(await p.locator("tbody").innerText(), /₹450/);
+  // A quote turns into a job in one step and is marked accepted.
+  await click("Quotes");
+  await click("New quote");
+  await fill("customer", "Quoted School");
+  await fill("address", "Ring Road");
+  await fill("value", "59000");
+  await save("Create quote");
+  await row();
+  await click("Accept and create job");
+  assert.equal(await field("customer").inputValue(), "Quoted School");
+  await save("Create job");
+  await click("Quotes");
+  assert.match(await p.locator("tbody").innerText(), /Accepted/);
   assert.deepEqual(errors, []);
   console.log("Passed desktop and mobile workflows for three roles.");
 } catch (e) {

@@ -31,6 +31,7 @@ import {
   ChevronRight,
   Check,
   IndianRupee,
+  FileText,
 } from "lucide-react";
 import {
   date,
@@ -69,6 +70,7 @@ const sections = [
   ["Payments", Wallet],
   ["Materials", Boxes],
   ["Customers", Contact],
+  ["Quotes", FileText],
   ["Reports", ChartNoAxesCombined],
 ];
 const subtitles = {
@@ -78,6 +80,7 @@ const subtitles = {
   Payments: "Track verified collections and outstanding balances.",
   Materials: "Compare available stock with upcoming job requirements.",
   Customers: "Find a customer, site or contact and review their visits.",
+  Quotes: "Price work before booking it, then turn accepted quotes into jobs.",
   Reports: "Review field reports and compare team performance.",
 };
 const preference = "fielddesk.owner.workspace";
@@ -135,6 +138,9 @@ export function Badge({ value }) {
     Pending: "#b66d08",
     Active: "#098865",
     Paid: "#098865",
+    Sent: "#256bd3",
+    Accepted: "#098865",
+    Declined: "#b94848",
   };
   return (
     <span className="badge" style={{ "--tone": c[value] || "#697185" }}>
@@ -491,7 +497,10 @@ export default function Desk() {
                     : "Changes saved",
       );
       // Keep the job open after starting it so the report is one tap away.
-      if (loaded && action.type === "start") reopen = action.id;
+      if (loaded && action.type === "start") reopen = ["details", action.id];
+      if (loaded && action.type === "invoice") reopen = ["invoice", action.id];
+      if (loaded && action.type === "quote" && action.status)
+        reopen = ["quoteDetails", action.id];
     } catch (e) {
       warn(
         e.message === "Failed to fetch"
@@ -502,7 +511,7 @@ export default function Desk() {
       setBusy(false);
       pending.current = false;
     }
-    if (reopen) open("details", reopen);
+    if (reopen) open(...reopen);
   }
   function clearDraft(id) {
     setDrafts((old) => {
@@ -532,8 +541,17 @@ export default function Desk() {
   const { me, records: r, day, company, sample } = data,
     owner = me.role === "Owner",
     tech = me.role === "Technician",
-    { jobs, people, items, reports, payments, techs, corrections, expenses } =
-      all;
+    {
+      jobs,
+      people,
+      items,
+      reports,
+      payments,
+      techs,
+      corrections,
+      expenses,
+      quotes,
+    } = all;
   const name = (id) => actorName(r, id),
     when = focusDay || day,
     from = shift(day, 1 - period),
@@ -589,6 +607,14 @@ export default function Desk() {
             (e) =>
               inRange(e.date) &&
               has(e.category, e.note, e.job, r[e.job]?.customer || ""),
+          )
+        : [],
+    offers =
+      current === "Quotes"
+        ? quotes.filter(
+            (x) =>
+              has(x.id, x.customer, x.service, x.address) &&
+              (filter === "All" || x.status === filter),
           )
         : [],
     viewReports =
@@ -695,13 +721,15 @@ export default function Desk() {
       ? ["New job", "job"]
       : owner && current === "Team"
         ? ["Add member", "person"]
-        : current === "Materials"
-          ? ["Add material", "item"]
-          : current === "Payments"
-            ? owner && filter === "Expenses"
-              ? ["Add expense", "expense"]
-              : ["Record payment", "payment"]
-            : null;
+        : owner && current === "Quotes"
+          ? ["New quote", "quote"]
+          : current === "Materials"
+            ? ["Add material", "item"]
+            : current === "Payments"
+              ? owner && filter === "Expenses"
+                ? ["Add expense", "expense"]
+                : ["Record payment", "payment"]
+              : null;
   const alerts =
     needsCorrection.length +
     (tech
@@ -812,10 +840,9 @@ export default function Desk() {
         </button>
         <nav>
           {sections.map(([label, Icon], i) =>
-            tech &&
-            ["Team", "Payments", "Materials", "Customers"].includes(
-              label,
-            ) ? null : (
+            (tech &&
+              ["Team", "Payments", "Materials", "Customers"].includes(label)) ||
+            (!owner && label === "Quotes") ? null : (
               <div key={label}>
                 {(i === 0 || i === 4) && (
                   <small>{i ? "Management" : "Workspace"}</small>
@@ -1380,6 +1407,43 @@ export default function Desk() {
                 )}
               </section>
             </>
+          )}
+          {current === "Quotes" && owner && (
+            <section className="panel">
+              {tabs(["All", "Open", "Sent", "Accepted", "Declined"])}
+              <Table
+                heads={[
+                  "Quote",
+                  "Customer",
+                  "Service",
+                  "Amount",
+                  "Valid until",
+                  "Status",
+                ]}
+                rows={pageOf(offers).map((x) => [
+                  <b key="id" className="ref">
+                    {x.id}
+                  </b>,
+                  x.customer,
+                  x.service,
+                  money(x.value),
+                  x.validUntil
+                    ? date(x.validUntil, true) +
+                      (x.validUntil < day && ["Open", "Sent"].includes(x.status)
+                        ? " · Expired"
+                        : "")
+                    : "—",
+                  <Badge key="status" value={x.status} />,
+                ])}
+                action={(i) => open("quoteDetails", pageOf(offers)[i].id)}
+                empty={
+                  q
+                    ? "No matching quotes."
+                    : "Send a quote before booking work. Accepted quotes become jobs in one tap."
+                }
+              />
+              {pg(offers)}
+            </section>
           )}
           {current === "Customers" && (
             <section className="panel">

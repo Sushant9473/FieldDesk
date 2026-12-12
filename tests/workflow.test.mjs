@@ -121,7 +121,7 @@ test("Demo assignments and balances reconcile", () => {
 });
 import { workbook } from "../app/exports.js";
 import { unzipSync, strFromU8 } from "fflate";
-test("Excel export is a five-sheet workbook with safe text and linked collections", () => {
+test("Excel export is a seven-sheet workbook with safe text and linked collections", () => {
   const day = india(),
     records = demo(day);
   records["FD-1001"].customer = "=A42 & B <C>";
@@ -132,8 +132,16 @@ test("Excel export is a five-sheet workbook with safe text and linked collection
     "https://example.invalid",
   );
   const files = unzipSync(bytes);
-  assert.equal(Object.keys(files).length, 9);
-  for (const s of ["Jobs", "Reports", "Team", "Materials", "Payments"])
+  assert.equal(Object.keys(files).length, 11);
+  for (const s of [
+    "Jobs",
+    "Reports",
+    "Team",
+    "Materials",
+    "Payments",
+    "Expenses",
+    "Quotes",
+  ])
     assert(strFromU8(files["xl/workbook.xml"]).includes('name="' + s + '"'));
   const jobs = strFromU8(files["xl/worksheets/sheet1.xml"]);
   assert(jobs.includes("=A42 &amp; B &lt;C&gt;"));
