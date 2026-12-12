@@ -80,7 +80,13 @@ export function ReportForm({ ctx, panel }) {
       end: prior?.end || clock(),
       work: prior?.work || "",
       issues: prior?.issues || "",
-      used: prior?.used || [],
+      // Start from the planned materials; the technician adjusts to actual use.
+      used:
+        prior?.used ||
+        (job.plan || [])
+          .filter((l) => r[l.id])
+          .map(({ id, qty }) => ({ id, qty })),
+      prefilled: !prior && (job.plan || []).some((l) => r[l.id]),
       outcome: prior?.outcome || "Completed",
       next: prior?.next || "",
       confirmed: prior?.confirmed ? "Yes" : "No",
@@ -184,6 +190,11 @@ export function ReportForm({ ctx, panel }) {
           setLines={(used) => update({ used })}
           title="Materials used"
         />
+        {d.prefilled && (
+          <small className="full">
+            Filled in from the job plan. Change it to what you actually used.
+          </small>
+        )}
         {["before", "after"].map((key, index) => (
           <Photo
             key={key}

@@ -34,7 +34,7 @@ export function recordQuery(sql, ns, user, a) {
         GROUP BY item
       )
       SELECT body FROM assigned
-      UNION ALL SELECT body FROM records WHERE key GLOB 'live:*' AND json_extract(body,'$.kind') IN ('person','former')
+      UNION ALL SELECT body FROM records WHERE key GLOB 'live:*' AND json_extract(body,'$.kind') IN ('person','former','profile')
       UNION ALL SELECT CASE WHEN (SELECT role FROM profile)='Supervisor'
         THEN json_set(i.body,'$.totalDemand',json_extract(i.body,'$.extra')+coalesce(demand.qty,0)) ELSE i.body END
         FROM records i LEFT JOIN demand ON demand.item=json_extract(i.body,'$.id')

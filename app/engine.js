@@ -1,7 +1,11 @@
 import { z } from "zod";
 import {
   model,
-  services,
+  profileOf,
+  repeatDate,
+  financialYear,
+  gstRates,
+  expenseCategories,
   due,
   india,
   conflicts,
@@ -19,7 +23,19 @@ const txt = z.string().trim().min(1).max(150),
     .refine((n) => Math.abs(n * 100 - Math.round(n * 100)) < 0.0001),
   quantity = z.number().int().min(0).max(1e8),
   list = z.array(z.object({ id: txt, qty: quantity.min(1) })).max(40),
-  method = z.enum(["UPI", "Cash", "Bank transfer", "Card", "Other"]);
+  method = z.enum(["UPI", "Cash", "Bank transfer", "Card", "Other"]),
+  phone = z
+    .string()
+    .trim()
+    .max(24)
+    .regex(/^[+()0-9 -]*$/, "Check the phone number.")
+    .default(""),
+  gstin = z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^([0-9A-Z]{15})?$/, "A GSTIN has 15 letters and digits.")
+    .default("");
 function check(test, message = "You do not have access to this action.") {
   if (!test) throw new Error(message);
 }
@@ -30,7 +46,9 @@ export function scope(records, me) {
   for (const r of Object.values(records)) {
     if (r.kind === "job" && r[tech ? "technician" : "supervisor"] === me.id)
       out[r.id] = r;
-    if (r.kind === "item") out[r.id] = r;
+    if (r.kind === "profile") out[r.id] = r;
+    // Purchase costs and margins are for the owner only.
+    if (r.kind === "item") out[r.id] = withoutCost(r);
     if (
       r.kind === "person" &&
       (r.id === me.id ||
@@ -49,7 +67,10 @@ export function scope(records, me) {
   // Supervisors need stock demand across all teams without access to other jobs.
   if (!tech)
     for (const item of model(records).items) {
-      out[item.id] = { ...records[item.id], totalDemand: item.required };
+      out[item.id] = {
+        ...withoutCost(records[item.id]),
+        totalDemand: item.required,
+      };
     }
   for (const r of Object.values(out))
     for (const id of [
@@ -65,8 +86,20 @@ export function scope(records, me) {
     }
   return out;
 }
+function withoutCost(item) {
+  const { cost, ...rest } = item;
+  return cost === undefined ? item : rest;
+}
 export function apply(records, me, a, photos, lastJob = 1000, sample = false) {
   const { jobs, people, reports, corrections } = model(records),
+    serviceNames = profileOf(records).services,
+    service = (current) =>
+      z
+        .string()
+        .refine(
+          (s) => serviceNames.includes(s) || s === current,
+          "Choose a service from your list.",
+        ),
     owner = me.role === "Owner",
     manager = me.role !== "Technician",
     day = india(),
@@ -181,6 +214,7 @@ export function apply(records, me, a, photos, lastJob = 1000, sample = false) {
         role: z.enum(["Supervisor", "Technician"]),
         supervisor: z.string().default(""),
         active: z.boolean(),
+        phone,
       })
       .parse(a);
     const old = a.id ? get(a.id, "person") : null;
@@ -221,6 +255,13 @@ export function apply(records, me, a, photos, lastJob = 1000, sample = false) {
     const data = z
       .object({ name: txt, unit: txt, stock: quantity, extra: quantity })
       .parse(a);
+    // Only the owner sees or sets unit cost; keep it on supervisor edits.
+    const cost = owner
+      ? amount.optional().parse(a.cost)
+      : a.id
+        ? records[a.id]?.cost
+        : undefined;
+    if (cost !== undefined) data.cost = cost;
     check(
       !Object.values(records).some(
         (x) =>
@@ -240,6 +281,86 @@ export function apply(records, me, a, photos, lastJob = 1000, sample = false) {
     if (a.id && get(a.id, "item").stock !== data.stock)
       data.adjustmentReason = txt.parse(a.adjustmentReason);
     put({ kind: "item", id: a.id ? get(a.id, "item").id : id(), ...data });
+  } else if (a.type === "profile") {
+    check(owner);
+    const data = z
+      .object({
+        legalName: z.string().trim().max(150).default(""),
+        address: z.string().trim().max(300).default(""),
+        phone,
+        email: z
+          .union([z.string().trim().email().max(150), z.literal("")])
+          .default(""),
+        gstin,
+        gstRate: z
+          .number()
+          .refine((n) => gstRates.includes(n), "Choose a GST rate."),
+        invoiceNote: z.string().trim().max(600).default(""),
+        services: z
+          .array(z.string().trim().min(1).max(40))
+          .min(1, "Add at least one service.")
+          .max(30),
+      })
+      .parse(a);
+    data.services = [...new Set(data.services)];
+    put({ kind: "profile", id: "profile", ...data });
+  } else if (a.type === "quote") {
+    check(owner);
+    const old = a.id ? get(a.id, "quote") : null;
+    if (a.remove === true) {
+      check(old);
+      check(old.status !== "Accepted", "This quote is already a job.");
+      put({ id: old.id, kind: "deleted" });
+    } else if (a.status !== undefined) {
+      check(old);
+      const status = z.enum(["Open", "Sent", "Declined"]).parse(a.status);
+      check(old.status !== "Accepted", "This quote is already a job.");
+      put({ ...old, status });
+    } else {
+      check(!old || old.status !== "Accepted", "This quote is already a job.");
+      const data = z
+        .object({
+          customer: txt,
+          address: txt,
+          contact: z.string().trim().max(150).default(""),
+          phone,
+          gstin,
+          service: service(old?.service),
+          value: amount,
+          notes: note,
+          validUntil: z.union([date, z.literal("")]).default(""),
+        })
+        .parse(a);
+      const counter = records.quotes,
+        seq = old?.seq || (counter?.kind === "counter" ? counter.n : 1000) + 1;
+      put({
+        ...(old || { status: "Open", created: at, issued: day }),
+        ...data,
+        kind: "quote",
+        seq,
+        id: "Q-" + seq,
+      });
+      if (!old) put({ kind: "counter", id: "quotes", n: seq });
+    }
+  } else if (a.type === "expense") {
+    check(owner);
+    if (a.remove === true) {
+      get(a.id, "expense");
+      put({ id: a.id, kind: "deleted" });
+    } else {
+      const data = z
+        .object({
+          date,
+          category: z.enum(expenseCategories),
+          amount: amount.refine((n) => n > 0, "Enter an amount."),
+          note,
+          job: z.string().default(""),
+        })
+        .parse(a);
+      check(data.date <= day, "Expense date cannot be in the future.");
+      if (data.job) get(data.job, "job");
+      put({ kind: "expense", id: id(), ...data, by: me.id, at });
+    }
   } else if (a.type === "job" && !a.id) {
     check(owner);
     const data = z
@@ -248,29 +369,58 @@ export function apply(records, me, a, photos, lastJob = 1000, sample = false) {
         address: txt,
         date,
         time,
-        service: z.enum(services),
+        service: service(),
         value: amount,
         dueDate: z.union([date, z.literal("")]).optional(),
         supervisor: txt,
         technician: z.string(),
         notes: note,
         plan: list,
+        gstin,
       })
       .parse(a);
+    const every = z
+      .enum(["", "1", "3", "6", "12"])
+      .default("")
+      .parse(a.repeat ?? "");
+    const visits = every ? z.number().int().min(2).max(24).parse(a.visits) : 1;
     assign(data.supervisor, data.technician);
     valid(data.plan);
     checkSlot(data);
     identify(data);
-    const seq = Math.max(jobs[0]?.seq || 1000, lastJob) + 1;
-    put({
-      ...data,
-      kind: "job",
-      seq,
-      id: "FD-" + seq,
-      status: "Not started",
-      paid: 0,
-      created: at,
-    });
+    const first = Math.max(jobs[0]?.seq || 1000, lastJob) + 1;
+    if (a.quote) {
+      const quote = get(a.quote, "quote");
+      check(
+        ["Open", "Sent"].includes(quote.status),
+        "This quote was already accepted or declined.",
+      );
+      put({ ...quote, status: "Accepted", job: "FD-" + first });
+      data.quote = quote.id;
+    }
+    const booked = [...jobs];
+    for (let n = 0; n < visits; n++) {
+      const seq = first + n,
+        visit = {
+          ...data,
+          kind: "job",
+          seq,
+          id: "FD-" + seq,
+          date: repeatDate(data.date, Number(every) || 0, n),
+          status: "Not started",
+          paid: 0,
+          created: at,
+        };
+      if (visits > 1) {
+        visit.contract = "FD-" + first;
+        visit.visit = n + 1 + " of " + visits;
+        // Later visits never double-book silently: leave them to assign.
+        if (n > 0 && visit.technician && conflicts(booked, visit).length)
+          visit.technician = "";
+      }
+      booked.push(visit);
+      put(visit);
+    }
   } else {
     const j = { ...get(a.id, "job") };
     check(owner || (manager ? j.supervisor === me.id : j.technician === me.id));
@@ -294,7 +444,17 @@ export function apply(records, me, a, photos, lastJob = 1000, sample = false) {
       });
       j.paid = Math.round((j.paid + n) * 100) / 100;
     };
-    if (a.type === "payment") {
+    if (a.type === "invoice") {
+      // Numbers run per financial year and are never reused, even after a deletion.
+      check(manager);
+      check(!j.invoiceNo, "This job already has an invoice number.");
+      const fy = financialYear(day),
+        counter = records["invoices-" + fy],
+        n = (counter?.kind === "counter" ? counter.n : 0) + 1;
+      put({ kind: "counter", id: "invoices-" + fy, n });
+      j.invoiceNo = "INV/" + fy + "/" + String(n).padStart(4, "0");
+      j.invoiceDate = day;
+    } else if (a.type === "payment") {
       check(manager && j.status !== "In review");
       pay(
         amount.parse(a.amount),
@@ -369,9 +529,10 @@ export function apply(records, me, a, photos, lastJob = 1000, sample = false) {
               .object({
                 customer: txt,
                 address: txt,
-                service: z.enum(services),
+                service: service(j.service),
                 value: amount,
                 dueDate: z.union([date, z.literal("")]).optional(),
+                gstin,
               })
               .parse(a),
           );
