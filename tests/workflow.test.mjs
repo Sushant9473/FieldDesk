@@ -140,3 +140,37 @@ test("Excel export is a five-sheet workbook with safe text and linked collection
   assert(!jobs.includes("<f>"));
   assert.equal(jobs.match(/<row /g).length, 265);
 });
+import { workspace, workspaceUrl } from "../app/workspace.js";
+test("Owner can revisit either workspace without resetting or renaming live records", () => {
+  const config = Object.freeze({
+    live: true,
+    company: "Real",
+    demoCompany: "Practice",
+  });
+  assert.equal(workspace(config, true).ns, "live");
+  assert.deepEqual(workspace(config, true, "demo"), {
+    sample: true,
+    ns: "demo",
+    company: "Practice",
+  });
+  assert.deepEqual(workspace(config, true, "live"), {
+    sample: false,
+    ns: "live",
+    company: "Real",
+  });
+  assert.equal(
+    workspace({ live: true, company: "Existing" }, true, "demo").company,
+    "FieldDesk",
+  );
+  assert.equal(workspace({ live: false }, true, "live").ns, "demo");
+  assert.equal(workspace(config, false, "demo").ns, "live");
+  assert.equal(workspace({ live: false }, false, "demo").ns, "live");
+  assert.equal(
+    workspaceUrl(true, { photo: "demo/image.jpg" }),
+    "/api/desk?mode=demo&photo=demo%2Fimage.jpg",
+  );
+  assert.equal(
+    workspaceUrl(false, { history: 1 }),
+    "/api/desk?mode=live&history=1",
+  );
+});

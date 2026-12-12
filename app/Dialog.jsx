@@ -1,3 +1,4 @@
+import { workspaceUrl } from "./workspace";
 import { useRef, useState, useEffect } from "react";
 import {
   X,
@@ -7,6 +8,9 @@ import {
   ChevronRight,
   LogOut,
   Boxes,
+  FlaskConical,
+  BriefcaseBusiness,
+  Check,
 } from "lucide-react";
 import { Badge, Select, Empty, Avatar } from "./Desk";
 import { date, money, services, due, short, sum } from "./model";
@@ -118,6 +122,7 @@ export default function Dialog({ panel, ctx }) {
       close,
       r,
       save,
+      switchWorkspace,
       shortage,
       reviews,
       late,
@@ -245,12 +250,12 @@ export default function Dialog({ panel, ctx }) {
   async function backup() {
     setExport(true);
     try {
-      const res = await fetch("/api/desk?history");
+      const res = await fetch(workspaceUrl(data.sample, { history: 1 }));
       if (!res.ok) throw Error();
       const json = await res.json();
       download(
         JSON.stringify(json, null, 2),
-        "FieldDesk-records-" + day + ".json",
+        "FieldDesk-" + data.workspace + "-records-" + day + ".json",
         "application/json",
       );
     } catch {
@@ -690,8 +695,7 @@ export default function Dialog({ panel, ctx }) {
                     {a.photos ? (
                       <div className="photos">
                         {a.photos.map((k, i) => {
-                          const src =
-                            "/api/desk?photo=" + encodeURIComponent(k);
+                          const src = workspaceUrl(data.sample, { photo: k });
                           return (
                             <a
                               href={src}
@@ -874,26 +878,41 @@ export default function Dialog({ panel, ctx }) {
               </div>
               {owner && (
                 <>
-                  {data.sample && (
-                    <div className="notice stack">
-                      <h3>Sample workspace</h3>
-                      <p>
-                        Explore the tracker using fictional records. Switch
-                        before adding your real team or jobs.
-                      </p>
-                      <button
-                        className="btn primary"
-                        onClick={() => open("activate")}
-                      >
-                        Start live workspace
-                      </button>
+                  <section className="workspacePicker stack">
+                    <h3>Workspace</h3>
+                    <div role="group" aria-label="Workspace mode">
+                      {[true, false].map((sample) => {
+                        const Icon = sample ? FlaskConical : BriefcaseBusiness,
+                          selected = sample === data.sample;
+                        return (
+                          <button
+                            key={String(sample)}
+                            type="button"
+                            aria-pressed={selected}
+                            disabled={selected || busy || exporting}
+                            onClick={() => switchWorkspace(sample)}
+                          >
+                            <Icon size={18} />
+                            {sample ? "Demo mode" : "Live mode"}
+                            {selected && <Check size={16} />}
+                          </button>
+                        );
+                      })}
                     </div>
-                  )}
+                    <p>
+                      {data.sample
+                        ? "You’re viewing sample data. Changes here stay separate from live records."
+                        : "You’re viewing real business records. Switch to Demo mode to practise with sample data."}{" "}
+                      Your team stays in Live mode.
+                    </p>
+                  </section>
                   {form(
                     "Save name",
                     <Field
                       full
-                      label="Business name"
+                      label={
+                        data.sample ? "Demo business name" : "Business name"
+                      }
                       name="company"
                       defaultValue={data.company}
                       maxLength="40"
@@ -902,8 +921,9 @@ export default function Dialog({ panel, ctx }) {
                   <div className="block stack">
                     <h3>Data exports</h3>
                     <p>
-                      Download all records or a JSON backup with the change
-                      history. Photos remain in private storage.
+                      Download the {data.sample ? "demo" : "live"} records or a
+                      JSON backup with change history. Photos remain in private
+                      storage.
                     </p>
                     <div className="row wrap">
                       <button className="btn" onClick={() => workbook(data)}>
@@ -938,9 +958,9 @@ export default function Dialog({ panel, ctx }) {
               "Start live workspace",
               <div className="stack full">
                 <p>
-                  This starts an empty workspace for {data.company}. Demo
-                  records stay separate and will no longer appear. Create your
-                  supervisors first, then add technicians and stock.
+                  Your live workspace starts empty. You can return to Demo mode
+                  anytime from Settings. Add supervisors first, then technicians
+                  and stock.
                 </p>
                 <Field
                   full
@@ -955,10 +975,11 @@ export default function Dialog({ panel, ctx }) {
             <>
               <h3>Getting started</h3>
               <p>
-                From Settings, start your live workspace. Add supervisors,
-                technicians and stock. Grant matching sign-in emails viewer
-                access in the Site’s share menu. Keep editing access with the
-                owner.
+                Owners can switch between Demo mode and Live mode in Settings.
+                This browser remembers the last mode. In Live mode, add
+                supervisors, technicians and stock. Grant matching sign-in
+                emails viewer access in the Site’s share menu. Keep editing
+                access with the owner.
               </p>
               <h3>Field visits</h3>
               <p>

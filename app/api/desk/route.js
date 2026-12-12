@@ -1,4 +1,5 @@
 import { getChatGPTUser } from "../../chatgpt-auth";
+import { workspace } from "../../workspace";
 import { env } from "cloudflare:workers";
 import { demo, india } from "../../model";
 import { apply, scope } from "../../engine";
@@ -59,8 +60,10 @@ async function handler(request) {
   }
   const config = JSON.parse(owner),
     isOwner = config.uid === user.userId,
-    sample = isOwner && !config.live,
-    ns = sample ? "demo" : "live";
+    requested = url.searchParams.get("mode"),
+    { sample, ns, company } = workspace(config, isOwner, requested);
+  if (write && requested === "demo" && !isOwner)
+    return send({ error: "Owner access required." }, 403);
   // When nothing changed, avoid scanning every job on each phone's refresh.
   if (
     !write &&
@@ -70,7 +73,9 @@ async function handler(request) {
     const last = await sql(
       "select coalesce(max(sequence),0) v from changes",
     ).first("v");
-    const session = await digest(user.userId + "|" + email + "|" + last);
+    const session = await digest(
+      user.userId + "|" + email + "|" + ns + "|" + last,
+    );
     if (
       url.searchParams.get("current") === String(last) &&
       url.searchParams.get("session") === session
@@ -129,20 +134,37 @@ async function handler(request) {
       ).results;
       return send({
         records,
-        history,
+        // Historical settings rows may contain names for both workspaces.
+        history: history.map((row) => {
+          if (row.action !== ns + ":settings") return row;
+          const settings = JSON.parse(row.detail).owner;
+          const label = sample
+            ? (settings.demoCompany ??
+              (settings.live ? "FieldDesk" : settings.company))
+            : settings.company;
+          return {
+            ...row,
+            detail: JSON.stringify({ owner: { company: label } }),
+          };
+        }),
         version,
-        company: config.company,
+        company,
+        workspace: ns,
         exported: new Date().toISOString(),
       });
     }
 
     return send({
       records: visible,
-      session: await digest(user.userId + "|" + email + "|" + version),
+      liveReady: Boolean(config.live),
+      session: await digest(
+        user.userId + "|" + email + "|" + ns + "|" + version,
+      ),
       me,
       sample,
       version,
-      company: config.company,
+      company,
+      workspace: ns,
       day: india(),
     });
   }
@@ -160,8 +182,9 @@ async function handler(request) {
   // Permit independent field reports while protecting records edited on two devices.
   if (a.version !== version) {
     const changed = await sql(
-      "select detail from changes where sequence > ? order by sequence limit 101",
+      "select detail from changes where sequence > ? and action like ? order by sequence limit 101",
       a.version,
+      ns + ":%",
     ).all();
     const touched = [
       a.id,
@@ -193,11 +216,16 @@ async function handler(request) {
     const company = String(a.company || "").trim();
     if (company.length < 1 || company.length > 40)
       throw Error("Enter a business name up to 40 characters.");
-    updates.owner = {
-      ...config,
-      company,
-      live: config.live || a.activate === true,
-    };
+    if (sample && config.live) {
+      updates.owner = { ...config, demoCompany: company };
+    } else {
+      updates.owner = {
+        ...config,
+        company,
+        live: config.live || a.activate === true,
+        ...(a.activate && !config.live ? { demoCompany: config.company } : {}),
+      };
+    }
   } else {
     if (a.type === "report") {
       for (const name of ["before", "after"]) {

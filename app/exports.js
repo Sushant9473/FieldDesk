@@ -1,3 +1,4 @@
+import { workspaceUrl } from "./workspace.js";
 import { zipSync, strToU8 } from "fflate";
 import { model, due, short } from "./model.js";
 export function download(content, name, mime = "application/octet-stream") {
@@ -98,7 +99,7 @@ export function workbook(data, write = download, origin = location.origin) {
         a.next,
         a.review,
         ...(a.photos || []).map(
-          (k) => origin + "/api/desk?photo=" + encodeURIComponent(k),
+          (k) => origin + workspaceUrl(data.sample, { photo: k }),
         ),
       ]),
     ],

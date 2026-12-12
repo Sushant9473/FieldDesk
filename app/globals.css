@@ -1370,3 +1370,61 @@ input[type="date"] {
     display: none;
   }
 }
+.sample.liveMode {
+  background: #e8f8f2;
+  color: #087356;
+}
+.sample.demoMode {
+  background: var(--lav);
+  color: var(--accent);
+}
+.sample:hover {
+  box-shadow: 0 0 0 1px currentColor;
+}
+.workspacePicker {
+  gap: 10px;
+}
+.workspacePicker > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  background: var(--bg);
+  padding: 5px;
+  border-radius: 12px;
+}
+.workspacePicker button {
+  padding: 12px 4px;
+  border-radius: 9px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  color: var(--muted);
+  font-weight: 570;
+  border: 1px solid transparent;
+}
+.workspacePicker button:enabled:hover {
+  background: #eeebff;
+  color: var(--accent);
+}
+.workspacePicker button[aria-pressed="true"] {
+  opacity: 1;
+  color: var(--accent);
+  background: white;
+  border-color: #ded8ff;
+  box-shadow: 0 1px 3px #20145310;
+}
+.workspacePicker button:last-child[aria-pressed="true"] {
+  color: #087356;
+  border-color: #bcdfd4;
+}
+@media (max-width: 410px) {
+  .workspacePicker button {
+    gap: 4px;
+    font-size: 0.85rem;
+  }
+  .workspacePicker button svg:last-child {
+    display: none;
+  }
+}

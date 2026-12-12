@@ -24,10 +24,21 @@ import {
   Check,
   IndianRupee,
 } from "lucide-react";
-import { date, shift, model, money, due, sum, short, states, colors } from "./model";
+import {
+  date,
+  shift,
+  model,
+  money,
+  due,
+  sum,
+  short,
+  states,
+  colors,
+} from "./model";
 import { Overview, Stat } from "./Charts";
 import { workbook, compress, download } from "./exports";
 import Dialog from "./Dialog";
+import { workspaceUrl } from "./workspace";
 const sections = [
   ["Dashboard", LayoutDashboard],
   ["Jobs", ClipboardList],
@@ -45,7 +56,21 @@ const subtitles = {
   Materials: "Compare available stock with upcoming job requirements.",
   Reports: "Review field reports and compare team performance.",
 };
-const api = "/api/desk";
+const preference = "fielddesk.owner.workspace";
+function remembersDemo() {
+  try {
+    return localStorage.getItem(preference) === "demo";
+  } catch {
+    return false;
+  }
+}
+function remember(sample) {
+  try {
+    localStorage.setItem(preference, sample ? "demo" : "live");
+  } catch {
+    /* The current view still works when storage is unavailable. */
+  }
+}
 export const hue = [
   "#744bcc",
   "#2181ae",
@@ -193,37 +218,48 @@ export default function Desk() {
     [sign, signin] = useState(false);
   const search = useRef(null),
     timer = useRef(),
-    pending = useRef(false);
+    pending = useRef(false),
+    requestId = useRef(0);
   const flash = (msg) => {
     notify(msg);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => notify(""), 3300);
   };
-  async function load(version) {
+  async function load(
+    version,
+    sample = data?.sample ?? remembersDemo(),
+    switching = false,
+  ) {
+    const request = ++requestId.current;
     try {
       const response = await fetch(
-          api +
-            (version != null
-              ? "?current=" +
-                version +
-                "&day=" +
-                data.day +
-                "&session=" +
-                data.session
-              : ""),
-          { cache: "no-store" },
+        workspaceUrl(
+          sample,
+          version != null
+            ? { current: version, day: data.day, session: data.session }
+            : {},
         ),
-        state = await response.json();
+        { cache: "no-store" },
+      );
+      const state = await response.json();
+      if (request !== requestId.current) return false;
       if (!response.ok) {
         signin(response.status === 401);
         if ([401, 403].includes(response.status)) setData(null);
         throw Error(state.error);
       }
-      if (!state.same)
-        setData((old) => (!old || state.version >= old.version ? state : old));
+      if (!state.same) {
+        if (switching && state.sample !== sample)
+          throw Error("Workspace unavailable. Refresh and try again.");
+        setData(state);
+        if (state.me.role === "Owner" && state.liveReady)
+          remember(state.sample);
+      }
       setErr("");
     } catch (e) {
-      setErr(e.message);
+      if (request !== requestId.current) return false;
+      if (switching) warn(e.message);
+      else setErr(e.message);
       return false;
     }
     return true;
@@ -272,6 +308,29 @@ export default function Desk() {
     pick("");
     window.scrollTo(0, 0);
   }
+  async function switchWorkspace(sample) {
+    if (pending.current || data.me.role !== "Owner" || data.sample === sample)
+      return;
+    if (!sample && !data.liveReady) {
+      open("activate");
+      return;
+    }
+    pending.current = true;
+    setBusy(true);
+    warn("");
+    try {
+      if (await load(undefined, sample, true)) {
+        go("Dashboard");
+        setPeriod(7);
+        flash(
+          sample ? "Demo mode · Sample data" : "Live mode · Business records",
+        );
+      }
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
   async function save(action, files) {
     if (pending.current) return;
     pending.current = true;
@@ -290,7 +349,7 @@ export default function Desk() {
       if (files)
         for (const k of ["before", "after"])
           body.set(k, await compress(files[k]), k + ".jpg");
-      const res = await fetch(api, {
+      const res = await fetch(workspaceUrl(data.sample), {
         method: "POST",
         body,
         headers: { "x-fielddesk": "1" },
@@ -301,7 +360,11 @@ export default function Desk() {
       }
       setPanel(null);
       if (action.activate) go("Dashboard");
-      const loaded = await load();
+      if (action.activate) remember(false);
+      const loaded = await load(
+        undefined,
+        action.activate ? false : data.sample,
+      );
       flash(
         !loaded
           ? "Saved. Refresh to see the latest changes."
@@ -491,6 +554,7 @@ export default function Desk() {
     open,
     close,
     save,
+    switchWorkspace,
     name,
     person,
     shortage,
@@ -629,9 +693,13 @@ export default function Desk() {
             <kbd>⌘ K</kbd>
           </label>
           <div className="grow" />
-          {sample && (
-            <button className="sample" onClick={() => open("settings")}>
-              Sample data
+          {owner && (
+            <button
+              className={"sample " + (sample ? "demoMode" : "liveMode")}
+              onClick={() => open("settings")}
+              title="Switch workspace"
+            >
+              {sample ? "Demo mode" : "Live mode"}
               <ChevronDown size={14} />
             </button>
           )}

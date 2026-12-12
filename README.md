@@ -5,7 +5,7 @@ A private field-service tracker for owners, supervisors and technicians. Open th
 ## First day
 
 1. Sign in with the ChatGPT account that owns the Site. The sample workspace is isolated. Use it for a practice job, including an approval and a collection. Do not enter real records until you have switched.
-2. Choose **Sample data → Start live workspace**, enter your business name and confirm. The live workspace starts empty. Demo rows do not transfer. This is a one-way switch in the interface.
+2. Open **Settings → Workspace** or select the current mode in the header. Choose **Demo mode** for sample data or **Live mode** for business records. The first time you start Live mode, enter your business name and confirm. Switch back anytime. The owner’s browser remembers the last mode. Team members always use live records. Jobs, names, payments, stock, photos and exports stay separate.
 3. In **Team**, add your four supervisors first. Add each technician using their ChatGPT sign-in email and select their supervisor. You can use different team sizes.
 4. Use the Site sharing controls to give each authorized person **viewer** access. Adding a member to the tracker does not send a message or change Site sharing. Both the matching email in Team and Site access are required. For a departure, reassign their open jobs, set the member inactive and remove Site access.
 5. Add materials, stock and units. Enter additional demand only for requirements not already listed on jobs. Use **New job** to enter the customer, address, contract value, schedule, supervisor, technician and planned stock. Work can be assigned to a technician later.
