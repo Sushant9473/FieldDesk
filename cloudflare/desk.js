@@ -1,12 +1,13 @@
-import { removeData, cleanPhotos } from "./removal.js";
+import { activity, recordQuery, ownerDelta, stockChanges } from "./queries.js";
+import { removeData } from "./removal.js";
+import { saveReceipt, photoResponse, commitWithPhotos } from "./persistence.js";
 import { workspace } from "../app/workspace.js";
 import { demo, india } from "../app/model.js";
 import { apply, scope } from "../app/engine.js";
 import { send, digest, memberStatement } from "./auth.js";
 
-async function handler(request, env, user, ctx) {
+async function handler(request, env, user) {
   const db = env.DB,
-    store = env.PHOTOS,
     sql = (q, ...args) => db.prepare(q).bind(...args);
   const url = new URL(request.url),
     write = request.method === "POST";
@@ -19,8 +20,24 @@ async function handler(request, env, user, ctx) {
     { sample, ns, company } = workspace(config, isOwner, requested);
   if (requested === "demo" && !isOwner)
     return send({ error: "Owner access required." }, 403);
-  if (isOwner && !write && !url.searchParams.has("photo"))
-    ctx.waitUntil(cleanPhotos(env).catch(() => {}));
+  if (!write && url.searchParams.has("photo"))
+    return photoResponse(env, user, ns, url.searchParams.get("photo"));
+  if (!write && url.searchParams.has("activity"))
+    return isOwner
+      ? activity(sql, ns, url.searchParams)
+      : send({ error: "Owner access required." }, 403);
+  let form, a, receipt;
+  if (write) {
+    if (Number(request.headers.get("content-length")) > 3200000)
+      return send({ error: "Upload is too large." }, 413);
+    form = await request.formData();
+    a = JSON.parse(form.get("data"));
+    if (requested !== (a.sample ? "demo" : "live"))
+      return send({ error: "Check workspace." }, 409);
+    receipt = await saveReceipt(sql, requested, user.id, a, form, env);
+    const prior = await receipt.replay();
+    if (prior) return prior;
+  }
   // When nothing changed, avoid scanning every job on each phone's refresh.
   if (
     !write &&
@@ -38,11 +55,22 @@ async function handler(request, env, user, ctx) {
       url.searchParams.get("session") === session
     )
       return send({ same: true });
+    const incremental = await ownerDelta(sql, user, ns, url.searchParams, last);
+    if (incremental) return incremental;
   }
-  const [v, rows, latestOwner] = await db.batch([
+  const exportHistory = !write && url.searchParams.has("history") && isOwner;
+  const [v, rows, latestOwner, historyRows] = await db.batch([
     sql("select coalesce(max(sequence),0) v from changes"),
-    sql("select body from records where key like ?", ns + ":%"),
+    recordQuery(sql, ns, user, a),
     sql("select body from records where key='owner'"),
+    ...(exportHistory
+      ? [
+          sql(
+            "select sequence,at,actor,action,detail from changes where action glob ? order by sequence",
+            ns + ":*",
+          ),
+        ]
+      : []),
   ]);
   if (latestOwner.results[0].body !== owner)
     return send({ error: "Settings updated. Refresh and try again." }, 409);
@@ -69,33 +97,9 @@ async function handler(request, env, user, ctx) {
     (me?.kind !== "person" || !me.active || me.username !== user.username)
   )
     return send({ error: "Your account is inactive." }, 403);
-  const visible = scope(records, me);
   if (!write) {
-    const key = url.searchParams.get("photo");
-    if (key) {
-      if (
-        !Object.values(visible).some(
-          (r) => r.kind === "report" && r.photos?.includes(key),
-        )
-      )
-        return send({ error: "Photo unavailable." }, 404);
-      const file = await store.get(key, "stream");
-      if (!file) return send({ error: "Photo missing." }, 404);
-      return new Response(file, {
-        headers: {
-          "content-type": "image/jpeg",
-          "cache-control": "private,no-store",
-          "x-content-type-options": "nosniff",
-        },
-      });
-    }
-    if (url.searchParams.has("history") && isOwner) {
-      const history = (
-        await sql(
-          "select sequence,at,actor,action,detail from changes where action like ? order by sequence",
-          ns + ":%",
-        ).all()
-      ).results;
+    if (exportHistory) {
+      const history = historyRows.results;
       return send({
         records,
         // Historical settings rows may contain names for both workspaces.
@@ -119,7 +123,7 @@ async function handler(request, env, user, ctx) {
     }
 
     return send({
-      records: visible,
+      records: scope(records, me),
       liveReady: Boolean(config.live),
       session: await digest(
         user.id + "|" + user.username + "|" + ns + "|" + version,
@@ -132,10 +136,6 @@ async function handler(request, env, user, ctx) {
       day: india(),
     });
   }
-  if (Number(request.headers.get("content-length")) > 3200000)
-    return send({ error: "Upload is too large." }, 413);
-  const form = await request.formData(),
-    a = JSON.parse(form.get("data"));
   if (
     a.sample !== sample ||
     !Number.isSafeInteger(a.version) ||
@@ -153,8 +153,14 @@ async function handler(request, env, user, ctx) {
       config,
       ns,
       requested,
+      receipt,
       sql,
     });
+  if (a.type === "mergeCustomers" && a.version !== version)
+    return send(
+      { error: "The customer list changed. Refresh before merging." },
+      409,
+    );
   // Permit independent field reports while protecting records edited on two devices.
   if (a.version !== version) {
     const changed = await sql(
@@ -168,6 +174,8 @@ async function handler(request, env, user, ctx) {
       "owner",
       a.supervisor,
       a.technician,
+      a.correctionFor,
+      ...(Array.isArray(a.plan) ? a.plan.map((x) => x.id) : []),
       ...(Array.isArray(a.used) ? a.used.map((x) => x.id) : []),
     ].filter(Boolean);
     if (
@@ -204,8 +212,20 @@ async function handler(request, env, user, ctx) {
     }
   } else {
     if (a.type === "report") {
+      const returned = a.correctionFor && records[a.correctionFor];
       for (const name of ["before", "after"]) {
         const file = form.get(name);
+        if (
+          !file &&
+          returned?.kind === "report" &&
+          returned.job === a.id &&
+          returned.review === "Returned" &&
+          returned.by === records[a.id]?.technician &&
+          returned.photos?.[keys.length]
+        ) {
+          keys.push(returned.photos[keys.length]);
+          continue;
+        }
         if (
           !file ||
           file.size > 1450000 ||
@@ -216,21 +236,24 @@ async function handler(request, env, user, ctx) {
         )
           throw Error("Use two valid photos under 1.4 MB each.");
         keys.push(ns + "/" + crypto.randomUUID() + ".jpg");
-        files.push(file);
+        files.push({ key: keys.at(-1), file });
       }
     }
-    updates = apply(records, me, a, keys, lastJob);
+    updates = apply(records, me, a, keys, lastJob, sample);
   }
   // The unique sequence makes the whole batch fail on a simultaneous edit.
+  const stock = stockChanges(records, updates, a);
   const statements = [
+    receipt.insert,
     sql(
-      "insert into changes(sequence,at,actor,action,detail) values(?,?,case when (select coalesce(max(sequence),0) from changes)=? then ? end,?,?)",
+      "insert into changes(sequence,at,actor,action,detail) values(?,?,(SELECT id FROM accounts WHERE active=1 AND revision=? AND (select coalesce(max(sequence),0) from changes)=? AND id=?),?,?)",
       version + 1,
       new Date().toISOString(),
+      user.revision,
       version,
       me.id,
       ns + ":" + a.type,
-      JSON.stringify(updates),
+      JSON.stringify(stock.length ? { ...updates, audit: { stock } } : updates),
     ),
   ];
   if (a.type === "person" && !sample) {
@@ -239,27 +262,35 @@ async function handler(request, env, user, ctx) {
       await memberStatement(env, person, records[person.id], a.proof),
     );
   }
-  for (const [key, value] of Object.entries(updates))
+  if (a.type === "mergeCustomers") {
     statements.push(
       sql(
-        "insert into records(key,body) values(?,?) on conflict(key) do update set version=version+1,body=excluded.body",
-        key === "owner" ? key : ns + ":" + key,
-        JSON.stringify(value),
+        "INSERT INTO records(key,body) SELECT ? || key,value FROM json_each(?) WHERE true ON CONFLICT(key) DO UPDATE SET body=excluded.body,version=version+1",
+        ns + ":",
+        JSON.stringify(updates),
       ),
     );
+  } else
+    for (const [key, value] of Object.entries(updates))
+      statements.push(
+        sql(
+          "insert into records(key,body) values(?,?) on conflict(key) do update set version=version+1,body=excluded.body",
+          key === "owner" ? key : ns + ":" + key,
+          JSON.stringify(value),
+        ),
+      );
   try {
-    for (const [i, file] of files.entries())
-      await store.put(keys[i], await file.arrayBuffer());
-    await db.batch(statements);
+    await commitWithPhotos(env, statements, files);
   } catch (e) {
+    const prior = await receipt.replay();
+    if (prior) return prior;
     if (/UNIQUE|NOT NULL/.test(String(e))) {
-      await Promise.allSettled(keys.map((key) => store.delete(key)));
       return send(
         { error: "Someone else saved first. Refresh and try again." },
         409,
       );
     }
-    console.error("Save failed", String(e));
+    console.error(files.length ? "photo_save_failed" : "save_failed");
     return send(
       { error: "Could not save. Check your connection and refresh." },
       503,
@@ -269,7 +300,9 @@ async function handler(request, env, user, ctx) {
 }
 export async function desk(req, env, user, ctx) {
   try {
-    return await handler(req, env, user, ctx);
+    const response = await handler(req, env, user, ctx);
+    if (response.status === 409) console.warn("save_conflict");
+    return response;
   } catch (e) {
     if (e.issues)
       return send(

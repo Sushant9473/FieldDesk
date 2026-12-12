@@ -10,7 +10,7 @@ export const recordLabel = (r) =>
   })[r.kind];
 
 // The same consequences drive the owner's preview and the server-side transaction.
-export function deletion(records, id, replacement = "") {
+export function deletion(records, id, replacement = "", restorePlan = true) {
   const target =
     typeof id === "string" && Object.hasOwn(records, id) && records[id];
   if (
@@ -21,6 +21,8 @@ export function deletion(records, id, replacement = "") {
   const { jobs, reports, payments, people } = model(records);
   const updates = {},
     photos = [];
+  let planImpact = "",
+    needsReviewer = false;
   const remove = (r) => {
     updates[r.id] = {
       id: r.id,
@@ -50,13 +52,33 @@ export function deletion(records, id, replacement = "") {
     const assigned = jobs.filter(
       (j) => j.supervisor === id || j.technician === id,
     );
+    needsReviewer =
+      boss &&
+      !replacement &&
+      reports.some(
+        (report) =>
+          report.review === "Pending" &&
+          report.submittedBy === "owner" &&
+          records[report.job]?.supervisor === id,
+      );
+    // Retain only a display label and the immutable ID. Never retain login data.
+    const former = "former-" + target.id;
+    updates[former] = {
+      id: former,
+      kind: "former",
+      role: target.role,
+      name: target.name,
+      personId: target.id,
+    };
     for (const person of team) patch(person, { supervisor: replacement });
     for (const j of assigned) {
-      if (boss)
-        patch(j, { supervisor: j.status === "Completed" ? "" : replacement });
+      if (j.status === "Completed") continue;
+      if (boss) patch(j, { supervisor: replacement });
       else
         patch(j, {
           technician: "",
+          correction: "",
+          ...(j.correction ? { next: "" } : {}),
           ...(j.status === "In progress"
             ? { status: "Not started", started: "" }
             : {}),
@@ -64,7 +86,7 @@ export function deletion(records, id, replacement = "") {
     }
     const open = assigned.filter((j) => j.status !== "Completed").length;
     impact =
-      "This removes the team profile and sign-in access. Job and payment records stay in place.";
+      "This removes the team profile and sign-in access. Completed assignments, reports and payments keep the member’s name as a former member. Deactivate instead to keep the profile.";
     if (team.length || open)
       impact +=
         " " +
@@ -91,7 +113,9 @@ export function deletion(records, id, replacement = "") {
     for (const r of used)
       patch(r, {
         used: r.used.map((l) =>
-          l.id === id ? { ...l, name: target.name } : l,
+          l.id === id
+            ? { ...l, name: l.name || target.name, unit: l.unit || target.unit }
+            : l,
         ),
       });
     impact =
@@ -122,6 +146,12 @@ export function deletion(records, id, replacement = "") {
         }
       remove(r);
     }
+    // A revision can reuse one or both photos. Never retire shared evidence.
+    const retained = new Set(
+      reports.filter((r) => !updates[r.id]).flatMap((r) => r.photos || []),
+    );
+    const unique = [...new Set(photos)].filter((key) => !retained.has(key));
+    photos.splice(0, photos.length, ...unique);
     for (const p of removedPayments) remove(p);
     const total = removedPayments.reduce((n, p) => n + p.amount, 0);
     if (target === job) {
@@ -156,23 +186,58 @@ export function deletion(records, id, replacement = "") {
             " Remove the linked collection of " +
             money(total) +
             " from verified payments.";
-        if (
+        const reopen =
           target.review === "Pending" ||
           (target.review === "Approved" &&
             visits[0]?.id === id &&
-            ["Completed", "Incomplete"].includes(job.status))
+            ["Completed", "Incomplete"].includes(job.status));
+        if (
+          job.correction === id ||
+          (job.correction === undefined &&
+            visits[0]?.id === id &&
+            target.review === "Returned")
+        )
+          patch(job, { correction: "", next: "" });
+        const consumed = (target.consumedPlan || []).filter(
+          (line) => records[line.id]?.kind === "item",
+        );
+        if (
+          target.review === "Approved" &&
+          consumed.length &&
+          (reopen || job.status !== "Completed")
         ) {
-          const plan = job.plan.map((l) => ({ ...l }));
-          for (const line of target.consumedPlan || []) {
-            if (records[line.id]?.kind !== "item") continue;
-            const current = plan.find((l) => l.id === line.id);
-            if (current) current.qty += line.qty;
-            else plan.push({ ...line });
+          planImpact = consumed
+            .map((line) => records[line.id].name + " × " + line.qty)
+            .join(", ");
+          if (restorePlan) {
+            const plan = job.plan.map((l) => ({ ...l }));
+            for (const line of consumed) {
+              const current = plan.find((l) => l.id === line.id);
+              if (current) current.qty += line.qty;
+              else plan.push({ ...line });
+            }
+            patch(job, { plan });
           }
+        }
+        if (reopen) {
+          const technician =
+            job.technician &&
+            !records["former-" + job.technician] &&
+            records[job.technician]?.active !== false
+              ? job.technician
+              : "";
+          const supervisor = records[job.supervisor]?.active
+            ? job.supervisor
+            : "";
+          const prior = records[target.correctionFor];
+          const resume =
+            prior?.review === "Returned" && prior.by === technician;
           patch(job, {
-            plan,
-            status: job.technician ? "In progress" : "Not started",
-            next: "",
+            technician,
+            supervisor,
+            status: technician ? "In progress" : "Not started",
+            correction: resume ? prior.id : "",
+            next: resume ? prior.reason : "",
           });
           impact += " Reopen the job for a new report.";
         }
@@ -182,5 +247,21 @@ export function deletion(records, id, replacement = "") {
       impact += " Return deducted quantities to the remaining stock items.";
   }
   if (updates[target.id]?.kind !== "deleted") remove(target);
-  return { title, label, impact, updates, photos };
+  const requiresReason = Object.values(updates).some(
+    (r) =>
+      r.kind === "deleted" &&
+      (records[r.id]?.kind === "payment" ||
+        records[r.id]?.review === "Approved" ||
+        records[r.id]?.kind === "item"),
+  );
+  return {
+    title,
+    label,
+    impact,
+    updates,
+    photos,
+    planImpact,
+    needsReviewer,
+    requiresReason,
+  };
 }

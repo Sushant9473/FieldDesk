@@ -1,5 +1,13 @@
 import { z } from "zod";
-import { model, services, due, india } from "./model.js";
+import {
+  model,
+  services,
+  due,
+  india,
+  conflicts,
+  canReview,
+  customerKey,
+} from "./model.js";
 const txt = z.string().trim().min(1).max(150),
   note = z.string().trim().max(1800).default(""),
   date = z.string().date(),
@@ -43,10 +51,22 @@ export function scope(records, me) {
     for (const item of model(records).items) {
       out[item.id] = { ...records[item.id], totalDemand: item.required };
     }
+  for (const r of Object.values(out))
+    for (const id of [
+      r.technician,
+      r.supervisor,
+      r.by,
+      r.submittedBy,
+      r.collector,
+      r.reviewer,
+    ]) {
+      const key = "former-" + id;
+      if (id && records[key]?.kind === "former") out[key] = records[key];
+    }
   return out;
 }
-export function apply(records, me, a, photos, lastJob = 1000) {
-  const { jobs, people, reports } = model(records),
+export function apply(records, me, a, photos, lastJob = 1000, sample = false) {
+  const { jobs, people, reports, corrections } = model(records),
     owner = me.role === "Owner",
     manager = me.role !== "Technician",
     day = india(),
@@ -69,6 +89,17 @@ export function apply(records, me, a, photos, lastJob = 1000) {
     );
     for (const l of lines) get(l.id, "item");
   }
+  function checkSlot(candidate) {
+    const booked = conflicts(jobs, candidate);
+    if (!booked.length) return;
+    const ids = booked.map((j) => j.id).sort();
+    check(
+      Array.isArray(a.override) &&
+        JSON.stringify(a.override) === JSON.stringify(ids),
+      "Technician already booked at this time. Refresh to see the conflict before confirming.",
+    );
+    candidate.overlap = ids;
+  }
   function assign(s, t) {
     check(
       get(s, "person").role === "Supervisor" && records[s].active,
@@ -82,7 +113,59 @@ export function apply(records, me, a, photos, lastJob = 1000) {
         "Choose a technician from this team.",
       );
   }
-  if (a.type === "person") {
+  function identify(job) {
+    const existing =
+      a.customerId && jobs.find((j) => customerKey(j) === a.customerId);
+    check(
+      !a.customerId || existing,
+      "Customer changed. Refresh and choose the customer again.",
+    );
+    job.customerId = existing ? customerKey(existing) : id();
+    job.accountName = existing
+      ? existing.accountName || existing.customer
+      : job.customer;
+    job.contact = z.string().trim().max(150).default("").parse(a.contact);
+    job.phone = z
+      .string()
+      .trim()
+      .max(24)
+      .regex(/^[+()0-9 -]*$/, "Check the phone number.")
+      .default("")
+      .parse(a.phone);
+    const sameSite = jobs.find(
+      (j) => customerKey(j) === job.customerId && j.address === job.address,
+    );
+    job.siteId = sameSite
+      ? sameSite.siteId || "legacy:" + sameSite.address
+      : id();
+  }
+  if (a.type === "mergeCustomers") {
+    check(owner);
+    const target = jobs.find((j) => customerKey(j) === a.destination);
+    const sources = jobs.filter((j) => customerKey(j) === a.source);
+    check(
+      target && sources.length && a.source !== a.destination,
+      "Choose two different customers.",
+    );
+    const siteIds = new Map(
+      jobs
+        .filter((j) => customerKey(j) === a.destination)
+        .map((j) => [j.address, j.siteId || "legacy:" + j.address]),
+    );
+    for (const source of sources) {
+      if (!siteIds.has(source.address))
+        siteIds.set(
+          source.address,
+          source.siteId || "legacy:" + source.address,
+        );
+      put({
+        ...source,
+        customerId: a.destination,
+        accountName: target.accountName || target.customer,
+        siteId: siteIds.get(source.address),
+      });
+    }
+  } else if (a.type === "person") {
     check(owner);
     const data = z
       .object({
@@ -147,6 +230,15 @@ export function apply(records, me, a, photos, lastJob = 1000) {
       ),
       "That material already exists.",
     );
+    if (a.id && get(a.id, "item").unit !== data.unit)
+      check(
+        !reports.some(
+          (r) => r.review === "Pending" && r.used.some((l) => l.id === a.id),
+        ),
+        "Review pending usage before changing units.",
+      );
+    if (a.id && get(a.id, "item").stock !== data.stock)
+      data.adjustmentReason = txt.parse(a.adjustmentReason);
     put({ kind: "item", id: a.id ? get(a.id, "item").id : id(), ...data });
   } else if (a.type === "job" && !a.id) {
     check(owner);
@@ -158,6 +250,7 @@ export function apply(records, me, a, photos, lastJob = 1000) {
         time,
         service: z.enum(services),
         value: amount,
+        dueDate: z.union([date, z.literal("")]).optional(),
         supervisor: txt,
         technician: z.string(),
         notes: note,
@@ -166,6 +259,8 @@ export function apply(records, me, a, photos, lastJob = 1000) {
       .parse(a);
     assign(data.supervisor, data.technician);
     valid(data.plan);
+    checkSlot(data);
+    identify(data);
     const seq = Math.max(jobs[0]?.seq || 1000, lastJob) + 1;
     put({
       ...data,
@@ -194,6 +289,7 @@ export function apply(records, me, a, photos, lastJob = 1000) {
         amount: n,
         by,
         ref,
+        receipt: ref ? records[ref].receipt || "" : note.parse(a.receipt),
         at,
       });
       j.paid = Math.round((j.paid + n) * 100) / 100;
@@ -210,6 +306,10 @@ export function apply(records, me, a, photos, lastJob = 1000) {
       check(manager && j.status === "In review");
       const r = reports.find((r) => r.job === j.id && r.review === "Pending");
       check(r, "Report missing.");
+      check(
+        canReview(r, me, sample),
+        "A different reviewer must review this report.",
+      );
       if (a.approve === true) {
         const plan = j.plan.map((l) => ({ ...l }));
         const consumedPlan = [];
@@ -227,7 +327,8 @@ export function apply(records, me, a, photos, lastJob = 1000) {
           }
         }
         j.plan = plan.filter((l) => l.qty > 0);
-        if (r.amount) pay(r.amount, r.paymentDate, r.method, r.by, r.id);
+        if (r.amount)
+          pay(r.amount, r.paymentDate, r.method, r.collector || r.by, r.id);
         j.status = r.outcome;
         j.next = r.next;
         put({
@@ -238,8 +339,9 @@ export function apply(records, me, a, photos, lastJob = 1000) {
           reviewed: at,
         });
       } else {
-        j.status = "In progress";
+        j.status = j.technician ? "In progress" : "Not started";
         j.next = txt.parse(a.reason);
+        j.correction = r.id;
         put({
           ...r,
           review: "Returned",
@@ -269,20 +371,30 @@ export function apply(records, me, a, photos, lastJob = 1000) {
                 address: txt,
                 service: z.enum(services),
                 value: amount,
+                dueDate: z.union([date, z.literal("")]).optional(),
               })
               .parse(a),
           );
+          if (a.customerId !== undefined) identify(j);
           check(j.value >= j.paid, "Value cannot be below payments received.");
         }
         const when = date.parse(a.date);
+        const visitTime = time.parse(a.time);
+        if (when !== j.date || j.time !== visitTime || j.technician !== t) {
+          const slot = { id: j.id, technician: t, date: when, time: visitTime };
+          checkSlot(slot);
+          j.overlap = slot.overlap || [];
+        }
         if (when !== j.date || j.technician !== t || s !== j.supervisor) {
           j.status = when === j.date ? "Not started" : "Rescheduled";
           j.started = "";
+          if (corrections.has(j.id)) j.next = "";
+          j.correction = "";
           j.previousDate = j.date;
         }
         Object.assign(j, {
           date: when,
-          time: time.parse(a.time),
+          time: visitTime,
           technician: t,
           supervisor: s,
           plan,
@@ -310,12 +422,47 @@ export function apply(records, me, a, photos, lastJob = 1000) {
             issues: note,
             confirmed: z.boolean(),
             amount,
+            receipt: note,
             method,
             outcome: z.enum(["Completed", "Incomplete"]),
             next: note,
           })
           .parse(a);
         valid(data.used);
+        const returned = corrections.get(j.id);
+        if (a.correctionFor)
+          check(
+            returned?.id === a.correctionFor,
+            "Correction changed. Refresh and check the latest report.",
+          );
+        data.used = data.used.map((l) => ({
+          ...l,
+          name: records[l.id].name,
+          unit: records[l.id].unit,
+        }));
+        if (manager) {
+          data.filingReason = txt.parse(a.filingReason);
+          check(
+            !owner || sample || records[j.supervisor]?.active,
+            "Assign an active supervisor to review this report.",
+          );
+        }
+        if (!data.confirmed && data.outcome === "Completed")
+          data.unconfirmedReason = txt.parse(a.unconfirmedReason);
+        const collector = data.amount
+          ? manager
+            ? txt.parse(a.collector)
+            : returned
+              ? a.collector || me.id
+              : me.id
+          : "";
+        check(
+          !data.amount ||
+            collector === j.technician ||
+            collector === me.id ||
+            (returned && collector && collector === returned.collector),
+          "Choose who received this payment.",
+        );
         check(
           data.end > data.start && data.date <= day,
           "Check the date and work times.",
@@ -335,12 +482,17 @@ export function apply(records, me, a, photos, lastJob = 1000) {
           job: j.id,
           by: j.technician,
           submittedBy: me.id,
+          collector,
+          correctionFor: returned?.id || "",
+          siteAddress: j.address,
           at,
           paymentDate,
           photos,
           review: "Pending",
         });
         j.status = "In review";
+        if (returned) j.next = "";
+        j.correction = "";
       } else throw new Error("Unknown action.");
     }
     put(j);

@@ -16,7 +16,7 @@ const equal = (a, b) =>
   crypto.subtle.timingSafeEqual(utf8.encode(a), utf8.encode(b));
 
 // The browser stretches the password. Keep the additional HMAC key outside D1.
-async function verifier(env, username, proof) {
+export async function verifier(env, username, proof) {
   if (!env.AUTH_KEY || !validProof(proof))
     throw Error("Invalid login configuration");
   const key = await crypto.subtle.importKey(

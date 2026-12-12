@@ -1,31 +1,9 @@
+import { stockChanges } from "./queries.js";
 import { india } from "../app/model.js";
 import { deletion } from "../app/deletion.js";
 import { confirmOwner, send } from "./auth.js";
 
-// Photo access stops when D1 commits. Keep failed KV deletes for the next dashboard load.
-export async function cleanPhotos(env) {
-  const db = env.DB;
-  const { results } = await db
-    .prepare("SELECT key FROM records WHERE key GLOB 'purge:*' LIMIT 20")
-    .all();
-  if (!results.length) return;
-  const deleted = [];
-  for (let i = 0; i < results.length; i += 4) {
-    await Promise.allSettled(
-      results.slice(i, i + 4).map(async ({ key }) => {
-        await env.PHOTOS.delete(key.slice(6));
-        deleted.push(key);
-      }),
-    );
-  }
-  if (deleted.length)
-    await db
-      .prepare(
-        "DELETE FROM records WHERE key IN (SELECT value FROM json_each(?))",
-      )
-      .bind(JSON.stringify(deleted))
-      .run();
-}
+import { cleanPhotos } from "./persistence.js";
 
 export async function removeData({
   env,
@@ -36,6 +14,7 @@ export async function removeData({
   config,
   ns,
   requested,
+  receipt,
   sql,
 }) {
   const wipe = a.type === "deleteWorkspace";
@@ -47,7 +26,7 @@ export async function removeData({
       { error: "The workspace changed. Refresh before deleting." },
       409,
     );
-  const statements = [];
+  const statements = [receipt.insert];
   let photos, detail;
   if (wipe) {
     if (a.workspace !== ns || !(await confirmOwner(env, user, a.proof)))
@@ -73,6 +52,12 @@ export async function removeData({
         };
     statements.push(
       sql("DELETE FROM records WHERE key GLOB ?", ns + ":*"),
+      sql(
+        "DELETE FROM saves WHERE workspace=? AND NOT (actor=? AND request_id=?)",
+        ns,
+        user.id,
+        a.requestId,
+      ),
       sql(
         "DELETE FROM changes WHERE action GLOB ? AND sequence<=?",
         ns + ":*",
@@ -101,12 +86,41 @@ export async function removeData({
     }
     detail = { owner: true };
   } else {
-    const result = deletion(records, a.id, a.replacement);
+    const result = deletion(
+      records,
+      a.id,
+      a.replacement,
+      a.restorePlan !== false,
+    );
+    if (live && result.needsReviewer)
+      return send(
+        { error: "Choose a replacement supervisor for pending owner reports." },
+        400,
+      );
+    if (
+      result.requiresReason &&
+      (typeof a.reason !== "string" ||
+        !a.reason.trim() ||
+        a.reason.length > 150)
+    )
+      return send(
+        { error: "Enter a reason for the reversal (up to 150 characters)." },
+        400,
+      );
     const target = records[a.id];
     if (a.kind !== target.kind)
       return send({ error: "Record changed. Refresh and try again." }, 409);
     photos = result.photos;
-    detail = result.updates;
+    detail = result.requiresReason
+      ? {
+          ...result.updates,
+          audit: {
+            reason: a.reason.trim(),
+            restorePlan: a.restorePlan !== false,
+            stock: stockChanges(records, result.updates, a),
+          },
+        }
+      : result.updates;
     if (target.kind === "person" && live) {
       statements.push(
         sql("DELETE FROM sessions WHERE account=?", a.id),
@@ -120,14 +134,14 @@ export async function removeData({
       SELECT ? || key,value FROM json_each(?) WHERE true
       ON CONFLICT(key) DO UPDATE SET version=version+1,body=excluded.body`,
         ns + ":",
-        JSON.stringify(detail),
+        JSON.stringify(result.updates),
       ),
     );
   }
   if (photos.length)
     statements.push(
       sql(
-        "INSERT OR IGNORE INTO records(key,body) SELECT 'purge:' || value,'1' FROM json_each(?)",
+        "INSERT OR IGNORE INTO photo_cleanup(key,due) SELECT value,0 FROM json_each(?)",
         JSON.stringify(photos.filter((key) => key.startsWith(ns + "/"))),
       ),
     );
@@ -148,6 +162,8 @@ export async function removeData({
   try {
     await env.DB.batch(statements);
   } catch (e) {
+    const prior = await receipt.replay();
+    if (prior) return prior;
     if (/UNIQUE|NOT NULL/.test(String(e)))
       return send(
         { error: "The workspace changed. Refresh before deleting." },

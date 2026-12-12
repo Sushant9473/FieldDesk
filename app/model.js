@@ -1,3 +1,5 @@
+import { due } from "./rules.js";
+export { due, conflicts, canReview } from "./rules.js";
 export const services = [
   "CCTV",
   "Networking",
@@ -34,7 +36,7 @@ export const shift = (day, n) =>
   new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
 export const sum = (a, fn) =>
   Math.round(a.reduce((s, x) => s + fn(x), 0) * 100) / 100;
-export const due = (j) => Math.round((j.value - j.paid) * 100) / 100;
+
 export const short = (i) => Math.max(0, i.required - i.stock);
 export const money = (n) =>
   "₹" + n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
@@ -53,17 +55,36 @@ export function model(records) {
     payments = get("payment").sort((a, b) => b.date.localeCompare(a.date)),
     reports = get("report").sort((a, b) => b.at.localeCompare(a.at)),
     people = get("person");
+
+  const demand = new Map();
+  const latest = new Map();
+  for (const report of reports)
+    if (!latest.has(report.job)) latest.set(report.job, report);
+  const corrections = new Map();
+  for (const job of jobs) {
+    if (job.status !== "Completed")
+      for (const line of job.plan)
+        demand.set(line.id, (demand.get(line.id) || 0) + line.qty);
+    // Older jobs store the review reason in next without an explicit revision link.
+    const returned =
+      job.correction === undefined
+        ? latest.get(job.id)
+        : records[job.correction];
+    if (
+      job.status === "In progress" &&
+      returned?.review === "Returned" &&
+      returned.by === job.technician &&
+      returned.job === job.id &&
+      (job.correction || job.next === returned.reason)
+    )
+      corrections.set(job.id, returned);
+  }
   const items = get("item").map((i) => ({
     ...i,
-    required:
-      i.totalDemand ??
-      i.extra +
-        sum(
-          jobs.filter((j) => j.status !== "Completed"),
-          (j) => j.plan.find((p) => p.id === i.id)?.qty || 0,
-        ),
+    required: i.totalDemand ?? i.extra + (demand.get(i.id) || 0),
   }));
   return {
+    corrections,
     jobs,
     people,
     items,
@@ -238,4 +259,71 @@ export function demo(day) {
     }
   });
   return out;
+}
+
+export function actorName(records, id) {
+  if (!id) return "Unassigned";
+  if (id === "owner") return "Owner";
+  if (records[id]?.name) return records[id].name;
+  const previous = records["former-" + id];
+  return previous ? previous.name + " (former)" : "Member · " + id.slice(0, 8);
+}
+
+// Preserve pre-upgrade groupings until the owner explicitly links or separates them.
+export const customerKey = (j) => j.customerId || "legacy:" + j.customer;
+export function directory(jobs) {
+  const accounts = new Map();
+  for (const j of jobs) {
+    const key = customerKey(j);
+    if (!accounts.has(key))
+      accounts.set(key, {
+        key,
+        label: j.accountName || j.customer,
+        latest: j,
+        paid: 0,
+        due: 0,
+        count: 0,
+        sites: new Map(),
+      });
+    const account = accounts.get(key);
+    account.count++;
+    account.paid += Math.round(j.paid * 100);
+    account.due += Math.round(due(j) * 100);
+    const site = j.siteId || "legacy:" + j.address;
+    if (!account.sites.has(site)) account.sites.set(site, j);
+  }
+  return [...accounts.values()];
+}
+export function topCustomers(jobs) {
+  return directory(jobs)
+    .filter((a) => a.paid > 0)
+    .sort((a, b) => b.paid - a.paid)
+    .slice(0, 3)
+    .map((account) => [account.label, account.paid / 100, account.key]);
+}
+
+export function performanceRows(techs, jobs, reports, payments) {
+  const rows = new Map(
+    techs.map((p) => [p.id, { p, n: 0, done: 0, reports: 0, total: 0 }]),
+  );
+  for (const job of jobs) {
+    const row = rows.get(job.technician);
+    if (row) {
+      row.n++;
+      if (job.status === "Completed") row.done++;
+    }
+  }
+  for (const report of reports)
+    if (rows.has(report.by)) rows.get(report.by).reports++;
+  for (const payment of payments)
+    if (rows.has(payment.by))
+      rows.get(payment.by).total += Math.round(payment.amount * 100);
+  return [...rows.values()]
+    .filter((row) => row.n)
+    .map((row) => ({
+      ...row,
+      total: row.total / 100,
+      rate: Math.round((100 * row.done) / row.n) + "%",
+    }))
+    .sort((a, b) => b.done - a.done);
 }

@@ -45,3 +45,9 @@ yarn-error.log*
 .DS_Store
 /cloudflare/.wrangler/
 *.private.webloc
+
+# Operator recovery output belongs outside the checkout
+/fielddesk-local-*/
+/fielddesk-remote-*/
+/backups/
+/recovery*/

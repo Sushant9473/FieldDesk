@@ -13,113 +13,21 @@ import {
   Clock3,
   Wallet,
   IndianRupee,
-  TrendingUp,
-  TrendingDown,
   ChevronDown,
 } from "lucide-react";
 import { states, colors, shift, sum, due, money, date } from "./model";
 const purple = "#6848ef",
   green = "#13b497";
-export function Stat({
-  title,
-  icon: Icon,
-  value,
-  shade = purple,
-  series = [],
-  previous,
-  current,
-  onClick,
+import { Stat } from "./Stat";
+export default function Overview({
+  jobs,
+  payments,
+  day,
   period,
+  go,
+  tech,
+  open,
 }) {
-  const pos = current >= previous,
-    Trend = pos ? TrendingUp : TrendingDown;
-  const high = Math.max(...series, 1),
-    low = Math.min(...series),
-    pts = series.map((y, i) => [
-      (i * 96) / (series.length - 1 || 1),
-      34 - ((y - low) * 29) / (high - low || 1),
-    ]);
-  const path = pts.reduce(
-    (d, [x, y], i) =>
-      i
-        ? d +
-          " C" +
-          (x + pts[i - 1][0]) / 2 +
-          "," +
-          pts[i - 1][1] +
-          " " +
-          (x + pts[i - 1][0]) / 2 +
-          "," +
-          y +
-          " " +
-          x +
-          "," +
-          y
-        : "M0," + y,
-    "",
-  );
-  const id = "spark" + shade.slice(1);
-  return (
-    <button
-      className="panel stat"
-      style={{ "--tone": shade }}
-      onClick={onClick}
-    >
-      <span className="row">
-        <i className="tile">
-          <Icon size={18} />
-        </i>
-        {title}
-      </span>
-      <strong>{value}</strong>
-      {series.length > 1 && (
-        <svg viewBox="0 0 96 44" className="spark" aria-hidden="true">
-          <defs>
-            <linearGradient id={id} x2="0" y2="1">
-              <stop stopColor={shade} stopOpacity=".21" />
-              <stop offset="1" stopColor={shade} stopOpacity="0" />
-            </linearGradient>
-          </defs>
-          <path d={path + " L96 44 H0Z"} fill={"url(#" + id + ")"} />
-          <path
-            d={path}
-            stroke={shade}
-            fill="none"
-            strokeWidth="2.3"
-            strokeLinecap="round"
-          />
-        </svg>
-      )}
-      {previous != null && (
-        <small>
-          {previous > 0 ? (
-            <span
-              className={
-                (
-                  title === "Outstanding" || title === "In progress"
-                    ? !pos
-                    : pos
-                )
-                  ? "positive"
-                  : "negative"
-              }
-            >
-              <Trend size={14} />
-              {Math.abs(((current - previous) * 100) / previous)
-                .toFixed(1)
-                .replace(".0", "")}
-              %
-            </span>
-          ) : (
-            <b>{current ? "New" : "—"}</b>
-          )}{" "}
-          vs prior {period}d
-        </small>
-      )}
-    </button>
-  );
-}
-export function Overview({ jobs, payments, day, period, go, tech }) {
   const [mode, setMode] = useState("Jobs");
   const days = Array.from({ length: period * 2 }, (_, i) =>
     shift(day, i - period * 2 + 1),
@@ -161,7 +69,6 @@ export function Overview({ jobs, payments, day, period, go, tech }) {
         count: list.filter((j) => j.status === s).length,
       }))
       .filter((s) => s.count);
-  let offset = 0;
   return (
     <>
       <div className="stats">
@@ -173,11 +80,12 @@ export function Overview({ jobs, payments, day, period, go, tech }) {
               key={key}
               {...{ title, icon, shade }}
               onClick={() =>
-                go(
-                  tech && target === "Payments" ? "Jobs" : target,
-                  tech && target === "Payments" ? "All" : filter,
-                  true,
-                )
+                tech && target === "Payments"
+                  ? open(
+                      "collections",
+                      key === "Collected" ? "period" : "outstanding",
+                    )
+                  : go(target, filter, true)
               }
               value={i > 1 ? money(n) : n}
               previous={sum(prev, (s) => s[key])}
@@ -302,11 +210,12 @@ export function Overview({ jobs, payments, day, period, go, tech }) {
                   stroke="#f0eff8"
                   strokeWidth="17"
                 />
-                {counts.map((c) => {
+                {counts.map((c, index) => {
                   const n = (100 * c.count) / list.length,
                     g = counts.length === 1 ? 0 : Math.min(0.8, n / 3),
-                    off = offset;
-                  offset += n;
+                    off =
+                      (100 * sum(counts.slice(0, index), (row) => row.count)) /
+                      list.length;
                   return (
                     <circle
                       key={c.name}

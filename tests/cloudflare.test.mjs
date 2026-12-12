@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { randomBytes, createHash } from "node:crypto";
 import { Miniflare } from "miniflare";
 import { build } from "esbuild";
@@ -29,9 +29,11 @@ test("Worker protects owner setup, demo, logins, photos, exports and sessions", 
   });
   t.after(() => mf.dispose());
   const db = await mf.getD1Database("DB");
-  for (const name of ["0001_records", "0002_logins"])
+  for (const name of readdirSync("cloudflare/migrations")
+    .filter((f) => f.endsWith(".sql"))
+    .sort())
     for (const query of readFileSync(
-      "cloudflare/migrations/" + name + ".sql",
+      "cloudflare/migrations/" + name,
       "utf8",
     ).split(";"))
       if (query.trim()) await db.prepare(query).run();
@@ -78,7 +80,15 @@ test("Worker protects owner setup, demo, logins, photos, exports and sessions", 
     const path = "desk?mode=" + (sample ? "demo" : "live");
     const { version } = (await api(path, cookie)).data;
     const body = new FormData();
-    body.set("data", JSON.stringify({ ...action, sample, version }));
+    body.set(
+      "data",
+      JSON.stringify({
+        requestId: crypto.randomUUID(),
+        ...action,
+        sample,
+        version,
+      }),
+    );
     if (photos)
       for (const key of ["before", "after"])
         body.set(
@@ -97,6 +107,39 @@ test("Worker protects owner setup, demo, logins, photos, exports and sessions", 
   );
   const live = async () => (await api("desk?mode=live", owner)).data.records;
   assert.deepEqual(await live(), {});
+  const initial = (await api("desk?mode=live", owner)).data;
+  const payload = {
+    type: "item",
+    name: "Switch",
+    stock: 10,
+    unit: "pcs",
+    extra: 0,
+    sample: false,
+    requestId: crypto.randomUUID(),
+    version: initial.version,
+  };
+  async function retry(action, status = 200) {
+    const form = new FormData();
+    form.set("data", JSON.stringify(action));
+    await api("desk?mode=live", owner, form, status);
+  }
+  await Promise.all([retry(payload), retry(payload)]);
+  await retry(payload);
+  await retry({ ...payload, stock: 11 }, 409);
+  const delta = (
+    await api(
+      "desk?mode=live&delta=1&current=" +
+        initial.version +
+        "&day=" +
+        india() +
+        "&session=" +
+        initial.session,
+      owner,
+    )
+  ).data;
+  assert.equal(delta.version, initial.version + 1);
+  assert.equal(Object.keys(delta.delta).length, 1);
+  assert.equal(Object.values(delta.delta)[0].stock, 10);
   const person = {
     type: "person",
     username: "super1",
@@ -107,7 +150,9 @@ test("Worker protects owner setup, demo, logins, photos, exports and sessions", 
   await write(owner, person, false, 400);
   const proof = randomBytes(32).toString("hex");
   await write(owner, { ...person, proof });
-  const supervisor = Object.keys(await live())[0];
+  const supervisor = Object.values(await live()).find(
+    (x) => x.role === "Supervisor",
+  ).id;
   await write(owner, {
     ...person,
     username: "tech1",
@@ -122,6 +167,9 @@ test("Worker protects owner setup, demo, logins, photos, exports and sessions", 
   await api("login", "", { ...login, proof: credentials.proof }, 401);
   const tech = (await api("login", "", login)).cookie;
   await api("desk?mode=demo", tech, undefined, 403);
+  await api("desk?mode=live&activity=stock", tech, undefined, 403);
+  const log = (await api("desk?mode=live&activity=stock", owner)).data;
+  assert.equal(log.page[0].stock[0].balance, 10);
   await write(tech, person, false, 400);
   await write(owner, {
     type: "job",
@@ -161,6 +209,12 @@ test("Worker protects owner setup, demo, logins, photos, exports and sessions", 
   const photo = Object.values(history.records).find((p) => p.kind === "report")
     .photos[0];
   await api("desk?mode=live&photo=" + photo, owner);
+  await api("desk?mode=live&photo=" + photo, tech);
+  const assignedReviewer = await api("login", "", {
+    username: person.username,
+    proof,
+  });
+  await api("desk?mode=live&photo=" + photo, assignedReviewer.cookie);
   await api("desk?mode=demo&photo=" + photo, owner, undefined, 404);
   await api("desk?mode=live&photo=" + photo, "", undefined, 401);
   const next = randomBytes(32).toString("hex");
@@ -180,7 +234,12 @@ test("Worker protects owner setup, demo, logins, photos, exports and sessions", 
   await api("desk", fresh, undefined, 401);
   await api("login", "", { ...login, proof: next }, 401);
   // The live owner can delete a job with its report, photos and payment.
-  const remove = (kind, id) => ({ type: "delete", kind, id });
+  const remove = (kind, id) => ({
+    type: "delete",
+    kind,
+    id,
+    reason: "Test reversal",
+  });
   const erase = {
     type: "deleteWorkspace",
     workspace: "live",
@@ -202,12 +261,23 @@ test("Worker protects owner setup, demo, logins, photos, exports and sessions", 
     amount: 50,
   });
   const payment = Object.values(await live()).find((r) => r.kind === "payment");
+  await write(
+    owner,
+    { type: "delete", kind: "payment", id: payment.id },
+    false,
+    400,
+  );
   await write(owner, remove("payment", payment.id));
   assert.equal((await live())[id].paid, 0);
   const stale = new FormData();
   stale.set(
     "data",
-    JSON.stringify({ ...erase, version: history.version, sample: false }),
+    JSON.stringify({
+      ...erase,
+      requestId: crypto.randomUUID(),
+      version: history.version,
+      sample: false,
+    }),
   );
   await api("desk?mode=live", owner, stale, 409);
   assert((await live())[id]);

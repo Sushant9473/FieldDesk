@@ -1479,3 +1479,62 @@ details form { margin-top: 14px; }
   border-radius: 9px;
   border: 1px solid #d9ddea;
 }
+
+.dailyQueue {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.reportGrid {
+  min-width: 0;
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+.draftPhoto {
+  width: 100%;
+  height: 125px;
+  object-fit: contain;
+  border-radius: 9px;
+  background: var(--bg);
+}
+.notice input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 17px;
+  height: 17px;
+  vertical-align: middle;
+}
+
+.agingList {
+  padding: 0 22px 10px;
+}
+.agingList details {
+  border-top: 1px solid var(--line);
+}
+.agingList summary {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  color: var(--ink);
+  font-size: .9rem;
+  padding: 16px 0;
+}
+.agingList summary::before {
+  content: "›";
+  color: var(--accent);
+  font-weight: 700;
+}
+.agingList details[open] summary::before {
+  transform: rotate(90deg);
+}
+.agingList summary::-webkit-details-marker {
+  display: none;
+}
+.agingList summary b {
+  margin-left: auto;
+  text-align: right;
+}
+.agingList .entry {
+  margin-bottom: 10px;
+  width: 100%;
+}

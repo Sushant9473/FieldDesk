@@ -1,10 +1,10 @@
+import { Activity } from "./Activity";
 import { ConfirmDelete, ConfirmWorkspace, DeleteButton } from "./Remove";
 import { recordLabel } from "./deletion";
 import { workspaceUrl } from "./workspace";
 import { useRef, useState, useEffect } from "react";
 import {
   X,
-  Plus,
   Trash2,
   Download,
   ChevronRight,
@@ -14,95 +14,23 @@ import {
   BriefcaseBusiness,
   Check,
 } from "lucide-react";
-import { Badge, Select, Empty, Avatar } from "./Desk";
-import { date, money, services, due, short, sum } from "./model";
+import { Badge, Empty, Avatar } from "./Desk";
+import {
+  date,
+  money,
+  services,
+  due,
+  sum,
+  conflicts,
+  canReview,
+  customerKey,
+  directory,
+} from "./model";
 import { download } from "./exports";
 import { ChangePassword } from "./Login";
 import { accountRequest } from "./password";
-const methods = ["UPI", "Cash", "Bank transfer", "Card", "Other"];
-function Field({ label, full, children, ...props }) {
-  return (
-    <label className={"field " + (full ? "full" : "")}>
-      {label}
-      {children || <input required {...props} />}
-    </label>
-  );
-}
-function Pick({ label, values, full, ...props }) {
-  return (
-    <Field full={full} label={label}>
-      <Select required {...props}>
-        {values.map((a) =>
-          Array.isArray(a) ? (
-            <option key={a[0]} value={a[0]}>
-              {a[1]}
-            </option>
-          ) : (
-            <option key={a}>{a}</option>
-          ),
-        )}
-      </Select>
-    </Field>
-  );
-}
-function Lines({ items, lines, setLines, title }) {
-  const change = (i, v) =>
-    setLines(lines.map((x, k) => (i === k ? { ...x, ...v } : x)));
-  return (
-    <div className="full stack">
-      <div className="between">
-        <h3>{title}</h3>
-        {items.length > lines.length && (
-          <button
-            type="button"
-            className="link row"
-            onClick={() => setLines([...lines, { id: "", qty: 1 }])}
-          >
-            <Plus size={15} />
-            Add item
-          </button>
-        )}
-      </div>
-      {lines.map((l, i) => (
-        <div className="row line" key={i}>
-          <Select
-            required
-            aria-label="Item"
-            value={l.id}
-            onChange={(e) => change(i, { id: e.target.value })}
-          >
-            <option value="">Choose item</option>
-            {items
-              .filter((x) => x.id === l.id || !lines.some((y) => y.id === x.id))
-              .map((x) => (
-                <option key={x.id} value={x.id}>
-                  {x.name} · {x.stock} {x.unit} available
-                </option>
-              ))}
-          </Select>
-          <input
-            required
-            aria-label="Quantity"
-            type="number"
-            min="1"
-            max="100000000"
-            value={l.qty}
-            onChange={(e) => change(i, { qty: Number(e.target.value) || "" })}
-          />
-          <button
-            className="icon"
-            type="button"
-            aria-label="Remove item"
-            onClick={() => setLines(lines.filter((x, k) => i !== k))}
-          >
-            <Trash2 size={17} />
-          </button>
-        </div>
-      ))}
-      {!items.length && <small>Add items in Materials to track stock.</small>}
-    </div>
-  );
-}
+import { methods, Field, Pick, Lines } from "./Fields";
+import { ReportForm } from "./ReportForm";
 const opt = (p) => [p.id, p.name];
 export default function Dialog({ panel, ctx }) {
   const { type, id, extra } = panel,
@@ -114,7 +42,13 @@ export default function Dialog({ panel, ctx }) {
       jobs,
       reports,
       payments,
-      people,
+      needsCorrection,
+      incomplete,
+      overdue,
+      unassigned,
+      corrections,
+      alerts,
+      from,
       techs,
       supers,
       data,
@@ -131,7 +65,6 @@ export default function Dialog({ panel, ctx }) {
       reviews,
       late,
       name,
-      person,
       flash,
       load,
       workbook,
@@ -145,10 +78,41 @@ export default function Dialog({ panel, ctx }) {
     ),
     [lines, setLines] = useState(type === "job" ? obj.plan || [] : []),
     [amount, setAmount] = useState(0),
-    [outcome, setOutcome] = useState("Completed"),
+    [account, pickAccount] = useState(
+      type === "job" && id ? customerKey(j) : "",
+    ),
+    [site, pickSite] = useState(""),
+    [stock, setStock] = useState(obj.stock ?? 0),
+    [slot, setSlot] = useState({
+      id,
+      date: j.date || extra || day,
+      time: j.time || "10:00",
+      technician: j.technician || "",
+    }),
     [job, setJob] = useState(id || ""),
     [returning, sendBack] = useState(false),
     [exporting, setExport] = useState(false);
+  const accounts = ["customer", "job"].includes(type) ? directory(jobs) : [];
+  const selected = accounts.find((a) => a.key === account);
+  const existingSite =
+    selected?.sites.get(site) ||
+    (id && type === "job" && account === customerKey(j) && !site ? j : null);
+  const changedSlot =
+    !id ||
+    j.technician !== slot.technician ||
+    j.date !== slot.date ||
+    j.time !== slot.time;
+  const bookings = type === "job" && changedSlot ? conflicts(jobs, slot) : [];
+  const collections = payments.filter((p) =>
+    id === "today"
+      ? p.date === day
+      : id === "month"
+        ? p.date.startsWith(day.slice(0, 7))
+        : p.date >= from && p.date <= day,
+  );
+  const outstanding = jobs.filter(
+    (j) => j.date >= from && j.date <= day && due(j) > 0,
+  );
   const dialog = useRef();
   useEffect(() => {
     const d = dialog.current;
@@ -162,21 +126,34 @@ export default function Dialog({ panel, ctx }) {
     report: "Job report",
     payment: "Record payment",
     details: j.id + " · " + j.service,
-    customer: id,
+    customer: accounts.find((a) => a.key === id)?.label || "Customer",
     settings: "Settings",
     delete: type === "delete" ? "Delete " + recordLabel(obj) + "?" : "",
     deleteWorkspace: data.sample
       ? "Reset demo workspace?"
       : "Delete live workspace?",
     help: "Help & support",
-    alerts: "Notifications",
-    collections: id === "today" ? "Received today" : "Received this month",
+    alerts: id || "Notifications",
+    stock: "Stock movements",
+    activity: "Change history",
+    collections:
+      id === "period"
+        ? "My collections"
+        : id === "outstanding"
+          ? "Outstanding"
+          : id === "today"
+            ? "Received today"
+            : "Received this month",
     activate: "Start live workspace",
   }[type];
   const editable = !tech && !["Completed", "In review"].includes(j.status);
   const desc = (lines) =>
-    lines.map((l) => (l.name || name(l.id)) + " × " + l.qty).join(", ") ||
-    "None";
+    lines
+      .map(
+        (l) =>
+          (l.name || name(l.id)) + " × " + l.qty + (l.unit ? " " + l.unit : ""),
+      )
+      .join(", ") || "None";
   const balance = job && r[job]?.kind === "job" ? due(r[job]) : 0;
   function submit(e) {
     e.preventDefault();
@@ -184,13 +161,13 @@ export default function Dialog({ panel, ctx }) {
       a = { type, id, ...f };
     for (const k of ["stock", "extra", "amount", "value"])
       if (k in f) a[k] = Number(f[k]);
-    if (type === "job") Object.assign(a, { supervisor: sup, plan: lines });
+    if (type === "job")
+      Object.assign(a, {
+        supervisor: sup,
+        plan: lines,
+        override: bookings.map((x) => x.id).sort(),
+      });
     if (type === "payment") a.id = job;
-    if (type === "report") {
-      delete a.before;
-      delete a.after;
-      Object.assign(a, { confirmed: f.confirmed === "Yes", used: lines });
-    }
     if (type === "person")
       Object.assign(a, { role, active: f.active === "Active" });
     if (type === "activate")
@@ -199,7 +176,7 @@ export default function Dialog({ panel, ctx }) {
         activate: true,
         company: f.company,
       });
-    save(a, type === "report" ? f : null);
+    save(a);
   }
   function form(text, children) {
     return (
@@ -245,6 +222,12 @@ export default function Dialog({ panel, ctx }) {
         onChange={(e) => setAmount(Number(e.target.value))}
       />
       <Pick label="Payment method" name="method" values={methods} />
+      <Field
+        label="Receipt reference (optional)"
+        required={false}
+        name="receipt"
+        maxLength={150}
+      />
       {(type === "payment" || amount > 0) && (
         <Field
           label="Payment date"
@@ -273,13 +256,8 @@ export default function Dialog({ panel, ctx }) {
       setExport(false);
     }
   }
-  const timeNow = () =>
-    new Date().toLocaleTimeString("en-GB", {
-      hour: "2-digit",
-      minute: "2-digit",
-      timeZone: "Asia/Kolkata",
-    });
-  const cust = jobs.filter((x) => x.customer === id);
+  const cust =
+    type === "customer" ? jobs.filter((x) => customerKey(x) === id) : [];
   return (
     <dialog
       ref={dialog}
@@ -306,6 +284,13 @@ export default function Dialog({ panel, ctx }) {
           </button>
         </div>
         <div className="inside stack">
+          {owner && ["activity", "stock"].includes(type) && (
+            <Activity
+              sample={data.sample}
+              stock={type === "stock"}
+              name={name}
+            />
+          )}
           {owner && type === "delete" && <ConfirmDelete id={id} ctx={ctx} />}
           {owner && type === "deleteWorkspace" && (
             <ConfirmWorkspace ctx={ctx} />
@@ -330,10 +315,54 @@ export default function Dialog({ panel, ctx }) {
                 <>
                   {owner ? (
                     <>
+                      <Pick
+                        full
+                        label="Customer history"
+                        required={false}
+                        name="customerId"
+                        value={account}
+                        onChange={(e) => {
+                          pickAccount(e.target.value);
+                          pickSite("");
+                        }}
+                        values={[
+                          ["", "New customer"],
+                          ...accounts.map((a) => [
+                            a.key,
+                            a.label +
+                              " · " +
+                              a.latest.address +
+                              " · " +
+                              a.latest.id,
+                          ]),
+                        ]}
+                      />
+                      {selected && (
+                        <Pick
+                          label="Site"
+                          full
+                          required={false}
+                          value={site}
+                          onChange={(e) => pickSite(e.target.value)}
+                          values={[
+                            [
+                              "",
+                              id && account === customerKey(j)
+                                ? "Current site"
+                                : "Enter a site",
+                            ],
+                            ...[...selected.sites].map(([key, row]) => [
+                              key,
+                              row.address,
+                            ]),
+                          ]}
+                        />
+                      )}
                       <Field
+                        key={"customer" + account}
                         label="Customer / site"
                         name="customer"
-                        defaultValue={j.customer}
+                        defaultValue={selected?.label || j.customer}
                         maxLength="150"
                         list="customers"
                         placeholder="Customer name"
@@ -350,12 +379,30 @@ export default function Dialog({ panel, ctx }) {
                         defaultValue={j.service}
                       />
                       <Field
+                        key={"address" + account + site}
                         label="Site address"
                         name="address"
-                        defaultValue={j.address}
+                        defaultValue={existingSite?.address}
                         placeholder="Building, area, city"
                         full
                         maxLength="150"
+                      />
+                      <Field
+                        key={"contact" + account + site}
+                        name="contact"
+                        label="Site contact (optional)"
+                        maxLength={150}
+                        required={false}
+                        defaultValue={existingSite?.contact}
+                      />
+                      <Field
+                        key={"phone" + account + site}
+                        name="phone"
+                        label="Phone (optional)"
+                        type="tel"
+                        maxLength={24}
+                        required={false}
+                        defaultValue={existingSite?.phone}
                       />
                     </>
                   ) : (
@@ -368,7 +415,10 @@ export default function Dialog({ panel, ctx }) {
                     values={supervisors.map(opt)}
                     disabled={!owner}
                     value={sup}
-                    onChange={(e) => supervise(e.target.value)}
+                    onChange={(e) => {
+                      supervise(e.target.value);
+                      setSlot({ ...slot, technician: "" });
+                    }}
                   />
                   <Pick
                     key={sup}
@@ -381,20 +431,43 @@ export default function Dialog({ panel, ctx }) {
                         .filter((p) => p.active && p.supervisor === sup)
                         .map(opt),
                     ]}
-                    defaultValue={j.supervisor === sup ? j.technician : ""}
+                    value={slot.technician}
+                    onChange={(e) =>
+                      setSlot({ ...slot, technician: e.target.value })
+                    }
                   />
                   <Field
                     type="date"
                     label="Scheduled date"
                     name="date"
-                    defaultValue={j.date || extra || day}
+                    value={slot.date}
+                    onChange={(e) => setSlot({ ...slot, date: e.target.value })}
                   />
                   <Field
                     type="time"
                     label="Visit time (IST)"
                     name="time"
-                    defaultValue={j.time || "10:00"}
+                    value={slot.time}
+                    onChange={(e) => setSlot({ ...slot, time: e.target.value })}
                   />
+                  {bookings.length > 0 && (
+                    <label key={JSON.stringify(slot)} className="full notice">
+                      <input type="checkbox" required /> Already booked for{" "}
+                      {bookings
+                        .map((b) => b.id + " · " + b.customer)
+                        .join(", ")}
+                      . Allow this overlap.
+                    </label>
+                  )}
+                  {owner && (
+                    <Field
+                      type="date"
+                      required={false}
+                      label="Payment due date (optional)"
+                      name="dueDate"
+                      defaultValue={j.dueDate}
+                    />
+                  )}
                   {owner && (
                     <Field
                       label="Job value (₹)"
@@ -511,7 +584,16 @@ export default function Dialog({ panel, ctx }) {
                   min="0"
                   label="Quantity in stock"
                   defaultValue={obj.stock ?? 0}
+                  onChange={(e) => setStock(Number(e.target.value))}
                 />
+                {id && stock !== obj.stock && (
+                  <Field
+                    name="adjustmentReason"
+                    full
+                    label="Reason for stock adjustment"
+                    maxLength={150}
+                  />
+                )}
                 <Field
                   name="extra"
                   type="number"
@@ -553,95 +635,35 @@ export default function Dialog({ panel, ctx }) {
                 {cashFields}
               </>,
             )}
-          {type === "report" &&
-            form(
-              "Submit for review",
-              <>
-                <h3 className="full">
-                  {j.customer} · {j.id}
-                </h3>
-                <Field
-                  label="Date of work"
-                  type="date"
-                  name="date"
-                  defaultValue={day}
-                  max={day}
-                  full
-                />
-                <Field
-                  label="Time in"
-                  name="start"
-                  type="time"
-                  defaultValue={
-                    j.started
-                      ? new Date(j.started).toLocaleTimeString("en-GB", {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                          timeZone: "Asia/Kolkata",
-                        })
-                      : j.time
-                  }
-                />
-                <Field
-                  label="Time out"
-                  name="end"
-                  type="time"
-                  defaultValue={timeNow()}
-                />
-                <Field label="Work done" full>
-                  <textarea required name="work" maxLength="1800" />
-                </Field>
-                <Lines {...{ items, lines, setLines }} title="Materials used" />
-                <Field
-                  label="Before photo"
-                  name="before"
-                  type="file"
-                  accept="image/*"
-                />
-                <Field
-                  label="After photo"
-                  name="after"
-                  type="file"
-                  accept="image/*"
-                />
-                <Pick
-                  label="Customer confirmed?"
-                  name="confirmed"
-                  values={["No", "Yes"]}
-                />
-                <Pick
-                  label="Outcome"
-                  name="outcome"
-                  values={["Completed", "Incomplete"]}
-                  value={outcome}
-                  onChange={(e) => setOutcome(e.target.value)}
-                />
-                {outcome === "Incomplete" && (
-                  <Field
-                    label="Next step"
-                    full
-                    name="next"
-                    placeholder="Return visit, missing item or reschedule"
-                  />
-                )}
-                <Field label="Issues (optional)" full>
-                  <textarea name="issues" maxLength="1800" />
-                </Field>
-                <h3 className="full">Balance due · {money(balance)}</h3>
-                {cashFields}
-                <p className="full">
-                  Enter only the new amount received on this visit. Leave it at
-                  zero if no payment was received.
-                </p>
-              </>,
-            )}
+          {type === "report" && <ReportForm ctx={ctx} panel={panel} />}
           {type === "details" && (
             <>
               <div className="between">
                 <h2>{j.customer}</h2>
-                <Badge value={j.status} />
+                <Badge
+                  value={corrections.has(id) ? "Needs correction" : j.status}
+                />
               </div>
               <p>{j.address}</p>
+              <div className="row wrap">
+                {j.contact}{" "}
+                {j.phone && (
+                  <a className="link" href={"tel:" + j.phone}>
+                    {j.phone}
+                  </a>
+                )}
+                <a
+                  className="link"
+                  href={
+                    "https://www.google.com/maps/search/?api=1&query=" +
+                    encodeURIComponent(j.address)
+                  }
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  Directions
+                </a>
+              </div>
               <div className="facts">
                 {[
                   ["Scheduled", date(j.date, true) + " · " + j.time],
@@ -664,13 +686,21 @@ export default function Dialog({ panel, ctx }) {
                   ? " · Rescheduled from " + date(j.previousDate, true)
                   : ""}
               </p>
+              {j.dueDate && <p>Payment due · {date(j.dueDate, true)}</p>}
               {j.notes && <p>{j.notes}</p>}
+              {j.overlap?.length > 0 && (
+                <p className="notice">
+                  Booking overlap acknowledged · {j.overlap.join(", ")}
+                </p>
+              )}
               {j.next && <p className="notice">Next step · {j.next}</p>}
               {!!j.plan.length && <p>Planned materials · {desc(j.plan)}</p>}
               <div className="row wrap">
                 {editable && (
                   <button className="btn" onClick={() => open("job", id)}>
-                    Edit / reschedule
+                    {j.status === "Incomplete"
+                      ? "Schedule follow-up"
+                      : "Edit / reschedule"}
                   </button>
                 )}
                 {!tech && j.status !== "In review" && due(j) > 0 && (
@@ -696,7 +726,11 @@ export default function Dialog({ panel, ctx }) {
                     className="btn primary"
                     onClick={() => open("report", id)}
                   >
-                    Submit report
+                    {corrections.has(id)
+                      ? "Correct report"
+                      : ctx.drafts[id]
+                        ? "Resume report"
+                        : "Submit report"}
                   </button>
                 )}
               </div>
@@ -711,15 +745,24 @@ export default function Dialog({ panel, ctx }) {
                     <small>
                       {name(a.by)} · {a.start} – {a.end} · {a.outcome}
                     </small>
+                    <small>
+                      Filed by {name(a.submittedBy || a.by)}
+                      {a.filingReason && " · " + a.filingReason}
+                      {a.reviewer && " · Reviewed by " + name(a.reviewer)}
+                    </small>
+                    {a.correctionFor && <small>Corrected submission</small>}
                     <p>{a.work}</p>
                     {a.issues && <p>Issues · {a.issues}</p>}
                     {a.next && <p>Next step · {a.next}</p>}
                     <p>
                       Materials · {desc(a.used)}
                       <br />
-                      Customer confirmed · {a.confirmed ? "Yes" : "No"}
+                      Customer confirmed · {a.confirmed ? "Yes" : "No"}{" "}
+                      {a.unconfirmedReason}
                       <br />
                       Reported collection · {money(a.amount)}{" "}
+                      {a.amount > 0 && "by " + name(a.collector || a.by)}{" "}
+                      {a.receipt}{" "}
                       {a.amount > 0 &&
                         a.method &&
                         " · " + a.method + " · " + date(a.paymentDate, true)}
@@ -751,6 +794,14 @@ export default function Dialog({ panel, ctx }) {
                     {owner && <DeleteButton record={a} open={open} />}
                     {a.review === "Pending" &&
                       !tech &&
+                      !canReview(a, me, data.sample) && (
+                        <p className="notice">
+                          Waiting for independent review by the{" "}
+                          {owner ? "supervisor" : "owner"}.
+                        </p>
+                      )}
+                    {a.review === "Pending" &&
+                      canReview(a, me, data.sample) &&
                       (!returning ? (
                         <div className="row wrap">
                           <button
@@ -813,7 +864,7 @@ export default function Dialog({ panel, ctx }) {
                       <div className="between wrap" key={p.id}>
                         <p>
                           {date(p.date, true)} · {p.method} · {name(p.by)}{" "}
-                          <b>{money(p.amount)}</b>
+                          <b>{money(p.amount)}</b> {p.receipt}
                         </p>
                         {owner && <DeleteButton record={p} open={open} />}
                       </div>
@@ -822,7 +873,7 @@ export default function Dialog({ panel, ctx }) {
               )}
               <button
                 className="link"
-                onClick={() => open("customer", j.customer)}
+                onClick={() => open("customer", customerKey(j))}
               >
                 View customer history
               </button>
@@ -837,52 +888,131 @@ export default function Dialog({ panel, ctx }) {
               {list(
                 cust,
                 (j) =>
-                  date(j.date, true) + " · " + j.service + " · " + j.status,
+                  date(j.date, true) +
+                  " · " +
+                  j.address +
+                  " · " +
+                  j.service +
+                  " · " +
+                  j.status,
               )}
             </>
           )}
+          {type === "customer" && owner && accounts.length > 1 && (
+            <details>
+              <summary>Merge duplicate customer</summary>
+              <form
+                className="stack"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  save({
+                    type: "mergeCustomers",
+                    source: id,
+                    destination: new FormData(e.currentTarget).get(
+                      "destination",
+                    ),
+                  });
+                }}
+              >
+                <Pick
+                  name="destination"
+                  label="Move all visits to"
+                  values={[
+                    ["", "Choose another customer"],
+                    ...accounts
+                      .filter((a) => a.key !== id)
+                      .map((a) => [
+                        a.key,
+                        a.label +
+                          " · " +
+                          a.latest.address +
+                          " · " +
+                          a.latest.id,
+                      ]),
+                  ]}
+                />
+                <label>
+                  <input type="checkbox" required /> Combine these {cust.length}{" "}
+                  visits with the selected customer. Original job names and
+                  addresses stay on file.
+                </label>
+                <button className="btn primary" disabled={busy}>
+                  Merge customer history
+                </button>
+              </form>
+            </details>
+          )}
           {type === "collections" && (
             <>
-              {payments
-                .filter((p) =>
-                  id === "today"
-                    ? p.date === day
-                    : p.date.startsWith(day.slice(0, 7)),
-                )
-                .map((p) => (
-                  <button
-                    className="entry"
-                    key={p.id}
-                    onClick={() => open("details", p.job)}
-                  >
-                    <span>
-                      {r[p.job].customer}
-                      <small>
-                        {p.job} · {date(p.date)} · {p.method}
-                      </small>
-                    </span>
-                    <b>{money(p.amount)}</b>
-                  </button>
-                ))}
-              {!payments.some((p) =>
-                id === "today"
-                  ? p.date === day
-                  : p.date.startsWith(day.slice(0, 7)),
-              ) && <Empty>No payments received.</Empty>}
+              {["period", "outstanding"].includes(id) && (
+                <p>
+                  {date(from, true)} – {date(day, true)} ·{" "}
+                  {id === "period" ? "Payment date" : "Scheduled date"}
+                </p>
+              )}
+              {id === "outstanding"
+                ? list(outstanding, (j) => money(due(j)))
+                : collections.map((p) => (
+                    <button
+                      className="entry"
+                      key={p.id}
+                      onClick={() => open("details", p.job)}
+                    >
+                      <span>
+                        {r[p.job].customer}
+                        <small>
+                          {p.job} · {date(p.date)} · {p.method}
+                        </small>
+                      </span>
+                      <b>{money(p.amount)}</b>
+                    </button>
+                  ))}
+              {!(id === "outstanding" ? outstanding : collections).length && (
+                <Empty>No records for this period.</Empty>
+              )}
             </>
           )}
           {type === "alerts" && (
             <>
-              {!tech && reviews.length > 0 && (
-                <>
-                  <h3>Waiting for review · {reviews.length}</h3>
-                  {list(
-                    reviews,
-                    (j) => name(j.technician) + " · " + date(j.date),
-                  )}
-                </>
+              {[
+                [
+                  "Needs correction",
+                  needsCorrection,
+                  (j) => corrections.get(j.id).reason,
+                ],
+                [
+                  "To review",
+                  reviews,
+                  (j) => name(j.technician) + " · " + date(j.date),
+                ],
+                ...(!tech
+                  ? [
+                      [
+                        "Follow-up",
+                        incomplete,
+                        (j) => j.next || "Schedule another visit",
+                      ],
+                      ["Unassigned", unassigned, (j) => date(j.date, true)],
+                      [
+                        "Overdue payments",
+                        overdue,
+                        (j) => money(due(j)) + " due " + date(j.dueDate, true),
+                      ],
+                    ]
+                  : []),
+              ].map(
+                ([label, rows, describe]) =>
+                  rows.length > 0 &&
+                  (!id || id === label) && (
+                    <div className="stack" key={label}>
+                      <h3>
+                        {label} · {rows.length}
+                      </h3>
+                      {list(rows, describe)}
+                    </div>
+                  ),
               )}
-              {!tech && shortage.length > 0 && (
+              {!id && !tech && shortage.length > 0 && (
                 <button
                   className="entry"
                   onClick={() => go("Materials", "Shortages")}
@@ -892,16 +1022,13 @@ export default function Dialog({ panel, ctx }) {
                   <ChevronRight size={18} />
                 </button>
               )}
-              {late.length > 0 && (
+              {!id && late.length > 0 && (
                 <>
                   <h3>Overdue visits · {late.length}</h3>
                   {list(late, (j) => date(j.date, true) + " · " + j.status)}
                 </>
               )}
-              {!late.length &&
-                (tech || (!shortage.length && !reviews.length)) && (
-                  <Empty>All caught up.</Empty>
-                )}
+              {!alerts && <Empty>All caught up.</Empty>}
             </>
           )}
           {type === "settings" && (
@@ -959,6 +1086,9 @@ export default function Dialog({ panel, ctx }) {
                   )}
                   <div className="block stack">
                     <h3>Data exports</h3>
+                    <button className="btn" onClick={() => open("activity")}>
+                      Change history
+                    </button>
                     <p>
                       Download the {data.sample ? "demo" : "live"} records or a
                       JSON backup with change history. Photos remain in private
@@ -1077,10 +1207,10 @@ export default function Dialog({ panel, ctx }) {
           {owner && id && ["person", "item", "job"].includes(type) && (
             <DeleteButton record={obj} open={open} />
           )}
-          {warning && (
+          {warning && type !== "report" && (
             <div className="error" role="alert">
               {warning}{" "}
-              {warning.includes("Refresh") && (
+              {type !== "report" && warning.includes("Refresh") && (
                 <button
                   className="link"
                   onClick={() => {

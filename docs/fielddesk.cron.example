@@ -1,0 +1,4 @@
+# Example for a protected operator runner configured to Asia/Kolkata.
+# Supply PATH, Cloudflare credentials, FIELDDESK_BACKUP_KEY and the two paths
+# through the runner. Route failures and stale-archive alerts to the operator.
+0 2 * * * cd "$FIELDDESK_PROJECT" && npm run backup -- --remote "$FIELDDESK_VAULT"

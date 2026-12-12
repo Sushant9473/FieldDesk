@@ -1,10 +1,19 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
+import {
+  lazy,
+  Suspense,
+  useState,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+} from "react";
 import {
   LayoutDashboard,
   ClipboardList,
   CalendarDays,
   Users,
+  Contact,
   Wallet,
   Boxes,
   ChartNoAxesCombined,
@@ -33,10 +42,18 @@ import {
   short,
   states,
   colors,
+  actorName,
+  canReview,
+  performanceRows,
+  topCustomers,
+  customerKey,
+  directory,
 } from "./model";
-import { Overview, Stat } from "./Charts";
-import { workbook, compress, download } from "./exports";
+import { Stat } from "./Stat";
+const Overview = lazy(() => import("./Charts"));
+import { workbook, compress } from "./exports";
 import Dialog from "./Dialog";
+import { Aging } from "./Activity";
 import Login from "./Login";
 import { passwordProof } from "./password";
 import { workspaceUrl } from "./workspace";
@@ -47,6 +64,7 @@ const sections = [
   ["Team", Users],
   ["Payments", Wallet],
   ["Materials", Boxes],
+  ["Customers", Contact],
   ["Reports", ChartNoAxesCombined],
 ];
 const subtitles = {
@@ -55,6 +73,7 @@ const subtitles = {
   Team: "Manage supervisors, technicians and access.",
   Payments: "Track verified collections and outstanding balances.",
   Materials: "Compare available stock with upcoming job requirements.",
+  Customers: "Find a customer, site or contact and review their visits.",
   Reports: "Review field reports and compare team performance.",
 };
 const preference = "fielddesk.owner.workspace";
@@ -108,6 +127,7 @@ export function Badge({ value }) {
     Rescheduled: "#c57609",
     Incomplete: "#c04d45",
     Returned: "#b94848",
+    "Needs correction": "#b94848",
     Pending: "#b66d08",
     Active: "#098865",
     Paid: "#098865",
@@ -221,11 +241,14 @@ export default function Desk() {
     [busy, setBusy] = useState(false),
     [warning, warn] = useState(""),
     [toast, notify] = useState(""),
+    [drafts, setDrafts] = useState({}),
     [sign, signin] = useState(false);
   const search = useRef(null),
     timer = useRef(),
     pending = useRef(false),
-    requestId = useRef(0);
+    requestId = useRef(0),
+    intent = useRef(null);
+  const all = useMemo(() => (data ? model(data.records) : null), [data]);
   const flash = (msg) => {
     notify(msg);
     clearTimeout(timer.current);
@@ -242,7 +265,12 @@ export default function Desk() {
         workspaceUrl(
           sample,
           version != null
-            ? { current: version, day: data.day, session: data.session }
+            ? {
+                current: version,
+                day: data.day,
+                session: data.session,
+                delta: "1",
+              }
             : {},
         ),
         { cache: "no-store" },
@@ -258,9 +286,23 @@ export default function Desk() {
         if ([401, 403].includes(response.status)) setData(null);
         throw Error(state.error);
       }
-      if (!state.same) {
+      if (state.delta) {
+        const records = { ...data.records };
+        for (const [id, record] of Object.entries(state.delta)) {
+          if (record) records[id] = record;
+          else delete records[id];
+        }
+        setData({
+          ...data,
+          records,
+          version: state.version,
+          session: state.session,
+        });
+      } else if (!state.same) {
         if (switching && state.sample !== sample)
           throw Error("Workspace unavailable. Refresh and try again.");
+        if (data && data.me.id !== state.me.id) return location.replace("/");
+        if (data && data.sample !== state.sample) setDrafts({});
         setData(state);
         if (state.me.role === "Owner" && state.liveReady)
           remember(state.sample);
@@ -274,11 +316,12 @@ export default function Desk() {
     }
     return true;
   }
+  const reload = useEffectEvent(load);
   useEffect(() => {
     if ("serviceWorker" in navigator && location.protocol === "https:")
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     if (code) window.history.replaceState(null, "", "/");
-    else load();
+    else reload();
     const key = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -292,11 +335,11 @@ export default function Desk() {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, []);
+  }, [code]);
   useEffect(() => {
     if (!data || panel) return;
     const t = setInterval(() => {
-      if (!document.hidden && !pending.current) load(data.version);
+      if (!document.hidden && !pending.current) reload(data.version);
     }, 30000);
     return () => clearInterval(t);
   }, [data, panel]);
@@ -305,6 +348,7 @@ export default function Desk() {
     // Freeze the current snapshot while confirming edits or deletions.
     requestId.current++;
     warn("");
+    intent.current = crypto.randomUUID();
     setPanel({ type, id, extra });
     toggle(false);
   }
@@ -363,13 +407,14 @@ export default function Desk() {
         "data",
         JSON.stringify({
           ...action,
+          requestId: intent.current,
           version: data.version,
           sample: data.sample,
         }),
       );
       if (files)
         for (const k of ["before", "after"])
-          body.set(k, await compress(files[k]), k + ".jpg");
+          if (files[k]?.size) body.set(k, await compress(files[k]), k + ".jpg");
       const res = await fetch(workspaceUrl(data.sample), {
         method: "POST",
         body,
@@ -378,8 +423,30 @@ export default function Desk() {
       if (!res.ok) {
         if (res.status === 401) return location.replace("/");
         const issue = await res.json();
+        if (action.type === "report" && res.status === 409) {
+          const fresh = await fetch(workspaceUrl(data.sample), {
+            cache: "no-store",
+          });
+          if (fresh.status === 401) return location.replace("/");
+          if (!fresh.ok)
+            throw Error("Could not update job. Retry with your draft.");
+          const state = await fresh.json();
+          if (state.me.id !== data.me.id || state.sample !== data.sample)
+            return location.replace("/");
+          setData(state);
+          setPanel((previous) => ({
+            ...previous,
+            conflict: data.records[action.id],
+            attempt: (previous.attempt || 0) + 1,
+          }));
+          warn("Job updated. Your draft has been kept.");
+          return;
+        }
         throw Error(issue.error);
       }
+      if (action.type === "report" || action.type === "delete")
+        clearDraft(action.id);
+      if (action.type === "deleteWorkspace") setDrafts({});
       setPanel(null);
       const cleared = action.type === "deleteWorkspace";
       if (cleared) remember(true);
@@ -387,7 +454,7 @@ export default function Desk() {
       if (action.type === "delete") setPage(0);
       if (action.activate) remember(false);
       const loaded = await load(
-        undefined,
+        action.activate || cleared ? undefined : data.version,
         cleared ? true : action.activate ? false : data.sample,
       );
       flash(
@@ -406,11 +473,22 @@ export default function Desk() {
                   : "Changes saved",
       );
     } catch (e) {
-      warn(e.message || "Unable to save. Please try again.");
+      warn(
+        e.message === "Failed to fetch"
+          ? "Connection interrupted. Retry this same save when connected."
+          : e.message || "Unable to save. Please try again.",
+      );
     } finally {
       setBusy(false);
       pending.current = false;
     }
+  }
+  function clearDraft(id) {
+    setDrafts((old) => {
+      const next = { ...old };
+      delete next[id];
+      return next;
+    });
   }
   if (code || (!data && sign)) return <Login code={code} />;
   if (!data)
@@ -433,9 +511,8 @@ export default function Desk() {
   const { me, records: r, day, company, sample } = data,
     owner = me.role === "Owner",
     tech = me.role === "Technician",
-    all = model(r),
-    { jobs, people, items, reports, payments, techs, supers } = all;
-  const name = (id) => r[id]?.name || (id === "owner" ? "Owner" : "Unassigned"),
+    { jobs, people, items, reports, payments, techs, corrections } = all;
+  const name = (id) => actorName(r, id),
     when = focusDay || day,
     from = shift(day, 1 - period),
     inRange = (d) => !limited || (d >= from && d <= day),
@@ -451,14 +528,27 @@ export default function Desk() {
         name(j.supervisor),
       );
   const shortage = items.filter((i) => short(i)),
-    reviews = jobs.filter((j) => j.status === "In review"),
+    reviewIds = new Set(
+      reports
+        .filter((a) => a.review === "Pending" && canReview(a, me, sample))
+        .map((a) => a.job),
+    ),
+    reviews = jobs.filter((j) => reviewIds.has(j.id)),
+    needsCorrection = jobs.filter((j) => corrections.has(j.id)),
+    incomplete = jobs.filter((j) => j.status === "Incomplete"),
+    unassigned = jobs.filter(
+      (j) => j.status !== "Completed" && (!j.technician || !j.supervisor),
+    ),
+    overdue = jobs.filter((j) => due(j) > 0 && j.dueDate && j.dueDate < day),
     late = jobs.filter(
       (j) => j.date < day && !["Completed", "In review"].includes(j.status),
     );
   const current = screen,
     payTab = filter === "All" ? "Outstanding" : filter,
     reportTab = filter === "All" ? "Job reports" : filter;
-  const visible = jobs.filter((j) => match(j) && inRange(j.date)),
+  const visible = ["Jobs", "Payments"].includes(current)
+      ? jobs.filter((j) => match(j) && inRange(j.date))
+      : [],
     selected = visible.filter(
       (j) =>
         filter === "All" ||
@@ -467,8 +557,12 @@ export default function Desk() {
         j.status === filter,
     ),
     unpaid = visible.filter(due),
-    history = payments.filter((p) => inRange(p.date) && match(r[p.job])),
-    viewReports = reports.filter((a) => match(r[a.job])),
+    history =
+      current === "Payments" && payTab === "History"
+        ? payments.filter((p) => inRange(p.date) && match(r[p.job]))
+        : [],
+    viewReports =
+      current === "Reports" ? reports.filter((a) => match(r[a.job])) : [],
     shownItems = items.filter(
       (i) => has(i.name) && (filter !== "Shortages" || short(i)),
     ),
@@ -477,9 +571,11 @@ export default function Desk() {
         has(p.name, p.username, p.role, name(p.supervisor)) &&
         (filter === "All" || p.role === filter),
     ),
-    todayJobs = jobs
-      .filter((j) => match(j) && j.date === when)
-      .sort((a, b) => a.time.localeCompare(b.time));
+    todayJobs = ["Dashboard", "Schedule"].includes(current)
+      ? jobs
+          .filter((j) => j.date === when)
+          .sort((a, b) => a.time.localeCompare(b.time))
+      : [];
   const pageOf = (list) => list.slice(page * 12, page * 12 + 12),
     pg = (list) => <Pager n={list.length} page={page} setPage={setPage} />;
   const person = (id) => (
@@ -493,7 +589,7 @@ export default function Desk() {
         className="link black"
         onClick={(e) => {
           e.stopPropagation();
-          open("customer", j.customer);
+          open("customer", customerKey(j));
         }}
       >
         {j.customer}
@@ -510,12 +606,17 @@ export default function Desk() {
         "Status",
       ]}
       rows={list.map((j) => [
-        <b className="ref">{j.id}</b>,
+        <b key="id" className="ref">
+          {j.id}
+        </b>,
         customer(j),
         j.service,
         ...(tech ? [] : [person(j.technician)]),
         calendar ? j.time : date(j.date, true),
-        <Badge value={j.status} />,
+        <Badge
+          key="status"
+          value={corrections.has(j.id) ? "Needs correction" : j.status}
+        />,
       ])}
       action={(i) => open("details", list[i].id)}
       empty={q ? "No matching jobs." : "No jobs here yet."}
@@ -552,7 +653,7 @@ export default function Desk() {
     </Select>
   );
   const action =
-    owner && ["Dashboard", "Jobs", "Schedule"].includes(current)
+    owner && ["Dashboard", "Jobs", "Schedule", "Customers"].includes(current)
       ? ["New job", "job"]
       : owner && current === "Team"
         ? ["Add member", "person"]
@@ -561,9 +662,27 @@ export default function Desk() {
           : current === "Payments"
             ? ["Record payment", "payment"]
             : null;
-  const alerts = (tech ? 0 : reviews.length + shortage.length) + late.length;
+  const alerts =
+    needsCorrection.length +
+    (tech
+      ? 0
+      : reviews.length +
+        shortage.length +
+        incomplete.length +
+        unassigned.length +
+        overdue.length) +
+    late.length;
   const ctx = {
     ...all,
+    drafts,
+    setDrafts,
+    clearDraft,
+    needsCorrection,
+    incomplete,
+    unassigned,
+    overdue,
+    alerts,
+    from,
     data,
     me,
     owner,
@@ -586,34 +705,25 @@ export default function Desk() {
     load,
     workbook,
   };
-  const rankings = techs
-    .map((p) => {
-      const list = jobs.filter((j) => j.technician === p.id),
-        done = list.filter((j) => j.status === "Completed").length;
-      return {
-        p,
-        done,
-        n: list.length,
-        rate: list.length ? Math.round((100 * done) / list.length) + "%" : "—",
-        total: sum(
-          payments.filter((x) => x.by === p.id),
-          (x) => x.amount,
-        ),
-      };
-    })
-    .filter((v) => v.n)
-    .sort((a, b) => b.done - a.done);
-  const customers = [...new Set(jobs.map((j) => j.customer))]
-    .map((n) => [
-      n,
-      sum(
-        jobs.filter((j) => j.customer === n),
-        (j) => j.paid,
-      ),
-    ])
-    .filter((x) => x[1])
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 3);
+  const accounts =
+    current === "Customers"
+      ? directory(jobs).filter((a) =>
+          has(
+            a.label,
+            ...[...a.sites.values()].map((j) =>
+              [j.contact, j.phone, j.address, j.customer].join(" "),
+            ),
+          ),
+        )
+      : [];
+  const rankings =
+    current === "Reports" && reportTab === "Performance"
+      ? performanceRows(techs, jobs, reports, payments)
+      : [];
+  const customers =
+    current === "Reports" && reportTab === "Top customers"
+      ? topCustomers(jobs)
+      : [];
   return (
     <div className={"app " + (nav ? "opened " : "") + (mini ? "mini" : "")}>
       {nav && <div className="shade" onClick={() => toggle(false)} />}
@@ -624,7 +734,10 @@ export default function Desk() {
         </button>
         <nav>
           {sections.map(([label, Icon], i) =>
-            tech && ["Team", "Payments", "Materials"].includes(label) ? null : (
+            tech &&
+            ["Team", "Payments", "Materials", "Customers"].includes(
+              label,
+            ) ? null : (
               <div key={label}>
                 {(i === 0 || i === 4) && (
                   <small>{i ? "Management" : "Workspace"}</small>
@@ -803,7 +916,38 @@ export default function Desk() {
                   </button>
                 </div>
               )}
-              <Overview {...{ jobs, payments, day, period, go, tech }} />
+              <div className="dailyQueue" aria-label="Daily actions">
+                <button className="btn" onClick={() => go("Schedule")}>
+                  Today’s visits · {todayJobs.length}
+                </button>
+                {[
+                  [needsCorrection, "Needs correction"],
+                  [reviews, "To review"],
+                  ...(!tech
+                    ? [
+                        [incomplete, "Follow-up"],
+                        [unassigned, "Unassigned"],
+                        [overdue, "Overdue payments"],
+                      ]
+                    : []),
+                ].map(
+                  ([list, title]) =>
+                    list.length > 0 && (
+                      <button
+                        key={title}
+                        className="btn"
+                        onClick={() => open("alerts", title)}
+                      >
+                        {title} · {list.length}
+                      </button>
+                    ),
+                )}
+              </div>
+              <Suspense fallback={<p>Loading charts…</p>}>
+                <Overview
+                  {...{ jobs, payments, day, period, go, tech, open }}
+                />
+              </Suspense>
               <section className="panel">
                 <div className="between bar">
                   <h2>Recent jobs</h2>
@@ -938,7 +1082,10 @@ export default function Desk() {
                       [j.technician, j.supervisor].includes(p.id) &&
                       j.status !== "Completed",
                   ).length,
-                  <Badge value={p.active ? "Active" : "Inactive"} />,
+                  <Badge
+                    key="access"
+                    value={p.active ? "Active" : "Inactive"}
+                  />,
                 ])}
                 action={owner ? (i) => open("person", roster[i].id) : null}
               />
@@ -946,11 +1093,18 @@ export default function Desk() {
           )}
           {current === "Materials" && (
             <section className="panel">
-              {tabs(["All", "Shortages"])}
+              <div className="between wrap">
+                {tabs(["All", "Shortages"])}
+                {owner && (
+                  <button className="btn" onClick={() => open("stock")}>
+                    Stock movements
+                  </button>
+                )}
+              </div>
               <Table
                 heads={["Material", "Unit", "In stock", "Required", "Shortage"]}
                 rows={shownItems.map((i) => [
-                  <b>{i.name}</b>,
+                  <b key="name">{i.name}</b>,
                   i.unit,
                   i.stock,
                   i.required,
@@ -1003,8 +1157,10 @@ export default function Desk() {
                 ))}
               </div>
               <section className="panel">
-                {tabs(["Outstanding", "History"])}
-                {payTab === "Outstanding" ? (
+                {tabs(["Outstanding", "History", "Aging"])}
+                {payTab === "Aging" ? (
+                  <Aging jobs={unpaid} day={day} open={open} />
+                ) : payTab === "Outstanding" ? (
                   <>
                     <Table
                       heads={[
@@ -1013,13 +1169,18 @@ export default function Desk() {
                         "Value",
                         "Collected",
                         "Outstanding",
+                        "Due date",
                       ]}
                       rows={pageOf(unpaid).map((j) => [
                         j.id,
                         customer(j),
                         money(j.value),
                         money(j.paid),
-                        <b>{money(due(j))}</b>,
+                        <b key="balance">{money(due(j))}</b>,
+                        j.dueDate
+                          ? date(j.dueDate, true) +
+                            (j.dueDate < day ? " · Overdue" : "")
+                          : "—",
                       ])}
                       action={(i) => open("details", pageOf(unpaid)[i].id)}
                     />
@@ -1033,6 +1194,7 @@ export default function Desk() {
                         "Customer",
                         "Date",
                         "Collected by",
+                        "Reference",
                         "Method",
                         "Amount",
                       ]}
@@ -1041,6 +1203,7 @@ export default function Desk() {
                         customer(r[p.job]),
                         date(p.date, true),
                         name(p.by),
+                        p.receipt || "—",
                         p.method,
                         money(p.amount),
                       ])}
@@ -1051,6 +1214,31 @@ export default function Desk() {
                 )}
               </section>
             </>
+          )}
+          {current === "Customers" && (
+            <section className="panel">
+              <Table
+                heads={[
+                  "Customer",
+                  "Latest site",
+                  "Phone",
+                  "Jobs",
+                  "Collected",
+                  "Outstanding",
+                ]}
+                rows={pageOf(accounts).map((a) => [
+                  a.label,
+                  a.latest.address,
+                  a.latest.phone || "—",
+                  a.count,
+                  money(a.paid / 100),
+                  money(a.due / 100),
+                ])}
+                action={(i) => open("customer", pageOf(accounts)[i].key)}
+                empty="Customers appear when you create a job."
+              />
+              {pg(accounts)}
+            </section>
           )}
           {current === "Reports" && (
             <section className="panel">
@@ -1075,8 +1263,10 @@ export default function Desk() {
                       customer(r[a.job]),
                       person(a.by),
                       date(a.date, true),
-                      money(a.amount),
-                      <Badge value={a.review} />,
+                      a.paymentRemoved
+                        ? money(a.amount) + " · Reversed"
+                        : money(a.amount),
+                      <Badge key="review" value={a.review} />,
                     ])}
                     action={(i) => open("details", pageOf(viewReports)[i].job)}
                   />
@@ -1101,12 +1291,12 @@ export default function Desk() {
                     ]}
                     rows={rankings
                       .filter(({ p }) => has(p.name))
-                      .map(({ p, n, done, rate, total }) => [
+                      .map(({ p, n, done, rate, total, reports: count }) => [
                         person(p.id),
                         n,
                         done,
                         rate,
-                        reports.filter((a) => a.by === p.id).length,
+                        count,
                         money(total),
                       ])}
                   />
@@ -1118,7 +1308,7 @@ export default function Desk() {
                     .filter(([n]) => has(n))
                     .map(([n, v]) => [n, money(v)])}
                   action={(i) =>
-                    open("customer", customers.filter(([n]) => has(n))[i][0])
+                    open("customer", customers.filter(([n]) => has(n))[i][2])
                   }
                 />
               )}

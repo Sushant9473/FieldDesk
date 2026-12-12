@@ -17,10 +17,12 @@ export function DeleteButton({ record, open }) {
 export function ConfirmDelete({ id, ctx }) {
   const { r, open, close, data, save, supers, busy } = ctx;
   const [replacement, choose] = useState("");
+  const [reason, setReason] = useState("");
+  const [restorePlan, setRestorePlan] = useState(true);
   const target = r[id];
   let preview;
   try {
-    preview = deletion(r, id, replacement);
+    preview = deletion(r, id, replacement, restorePlan);
   } catch (e) {
     return (
       <>
@@ -60,6 +62,35 @@ export function ConfirmDelete({ id, ctx }) {
         </label>
       )}
       <p>{preview.impact}</p>
+      {!data.sample && preview.needsReviewer && (
+        <p role="alert">
+          Choose a replacement supervisor or finish reviewing the owner’s
+          pending reports before removal.
+        </p>
+      )}
+      {preview.planImpact && (
+        <label className="notice">
+          <input
+            type="checkbox"
+            checked={restorePlan}
+            disabled={busy}
+            onChange={(e) => setRestorePlan(e.target.checked)}
+          />{" "}
+          Add {preview.planImpact} back to the current job plan. Clear if
+          already included in a revised plan.
+        </label>
+      )}
+      {preview.requiresReason && (
+        <label className="field">
+          Reason for reversal
+          <input
+            value={reason}
+            maxLength={150}
+            disabled={busy}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </label>
+      )}
       <p className="negative">You cannot undo this deletion.</p>
       <div className="end wrap">
         <button className="btn" disabled={busy} onClick={back}>
@@ -67,9 +98,20 @@ export function ConfirmDelete({ id, ctx }) {
         </button>
         <button
           className="btn destructive"
-          disabled={busy}
+          disabled={
+            busy ||
+            (!data.sample && preview.needsReviewer) ||
+            (preview.requiresReason && !reason.trim())
+          }
           onClick={() =>
-            save({ type: "delete", kind: target.kind, id, replacement })
+            save({
+              type: "delete",
+              kind: target.kind,
+              id,
+              replacement,
+              reason,
+              restorePlan,
+            })
           }
         >
           <Trash2 size={16} />

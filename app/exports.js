@@ -1,6 +1,6 @@
 import { workspaceUrl } from "./workspace.js";
 import { zipSync, strToU8 } from "fflate";
-import { model, due, short } from "./model.js";
+import { model, due, short, actorName, customerKey } from "./model.js";
 export function download(content, name, mime = "application/octet-stream") {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([content], { type: mime }));
@@ -25,9 +25,17 @@ export async function compress(file) {
 export function workbook(data, write = download, origin = location.origin) {
   const { records: r, day } = data,
     { jobs, reports, people, payments, items } = model(r),
-    name = (id) => r[id]?.name || (id === "owner" ? "Owner" : ""),
+    name = (id) => actorName(r, id),
     list = (lines) =>
-      lines.map((l) => (l.name || name(l.id)) + " × " + l.qty).join(", ");
+      lines
+        .map(
+          (l) =>
+            (l.name || name(l.id)) +
+            " × " +
+            l.qty +
+            (l.unit ? " " + l.unit : ""),
+        )
+        .join(", ");
   const sheets = {
     Jobs: [
       [
@@ -46,6 +54,12 @@ export function workbook(data, write = download, origin = location.origin) {
         "Pending",
         "Planned materials",
         "Notes",
+        "Payment due date",
+        "Customer ID",
+        "Site ID",
+        "Contact",
+        "Phone",
+        "Customer account",
       ],
       ...jobs.map((j) => [
         j.id,
@@ -63,6 +77,12 @@ export function workbook(data, write = download, origin = location.origin) {
         due(j),
         list(j.plan),
         j.notes,
+        j.dueDate,
+        customerKey(j),
+        j.siteId || "legacy:" + j.address,
+        j.contact,
+        j.phone,
+        j.accountName || j.customer,
       ]),
     ],
     Reports: [
@@ -83,6 +103,17 @@ export function workbook(data, write = download, origin = location.origin) {
         "Review",
         "Before",
         "After",
+        "Submitted by",
+        "Filing reason",
+        "Reviewed by",
+        "Return reason",
+        "Collected by",
+        "Receipt reference",
+        "Payment state",
+        "Unconfirmed reason",
+        "Report ID",
+        "Correction of",
+        "Site address",
       ],
       ...reports.map((a) => [
         a.job,
@@ -99,13 +130,42 @@ export function workbook(data, write = download, origin = location.origin) {
         a.outcome,
         a.next,
         a.review,
-        ...(a.photos || []).map(
-          (k) => origin + workspaceUrl(data.sample, { photo: k }),
+        ...[0, 1].map((i) =>
+          a.photos?.[i]
+            ? origin + workspaceUrl(data.sample, { photo: a.photos[i] })
+            : "",
         ),
+        name(a.submittedBy || a.by),
+        a.filingReason,
+        a.reviewer ? name(a.reviewer) : "",
+        a.reason,
+        a.amount ? name(a.collector || a.by) : "",
+        a.receipt,
+        a.paymentRemoved
+          ? "Reversed"
+          : !a.amount
+            ? "None"
+            : a.review === "Approved"
+              ? "Verified"
+              : "Not posted",
+        a.unconfirmedReason,
+        a.id,
+        a.correctionFor,
+        a.siteAddress || r[a.job]?.address,
       ]),
     ],
     Payments: [
-      ["Job ID", "Customer", "Date", "Amount (INR)", "Method", "Collected by"],
+      [
+        "Job ID",
+        "Customer",
+        "Date",
+        "Amount (INR)",
+        "Method",
+        "Collected by",
+        "Receipt reference",
+        "Payment ID",
+        "Report ID",
+      ],
       ...payments.map((p) => [
         p.job,
         r[p.job].customer,
@@ -113,6 +173,9 @@ export function workbook(data, write = download, origin = location.origin) {
         p.amount,
         p.method,
         name(p.by),
+        p.receipt,
+        p.id,
+        p.ref,
       ]),
     ],
     Team: [
@@ -227,7 +290,7 @@ export function workbook(data, write = download, origin = location.origin) {
       "xl/worksheets/sheet" + i + ".xml",
       '<worksheet xmlns="' +
         main +
-        '"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="16" width="23" customWidth="1"/></cols><sheetData>' +
+        '"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="27" width="23" customWidth="1"/></cols><sheetData>' +
         sheets[s]
           .map(
             (row, j) =>
