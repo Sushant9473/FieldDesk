@@ -42,7 +42,7 @@ Verify login, job count, item quantities, receipt totals in paise, change histor
 
 ## Owner recovery
 
-If the owner forgets the password, the authorized deployment operator can generate a recovery file offline. Supply the existing AUTH_KEY to that process and pipe a new 12–128 character password from a secret manager to `node scripts/reset-owner.mjs CURRENT_USERNAME /private/recovery.sql`. The username must match the existing lowercase owner account. The file contains only a replacement verifier and a revision update scoped to that owner. Review the file privately, apply it to the intended database, verify exactly one row changed and confirm login. The revision change invalidates old owner sessions. Protect and then retire the recovery file. Other accounts retain their existing passwords. Never rotate AUTH_KEY as a password reset.
+If the owner forgets the password, the authorized deployment operator can generate a recovery file offline. Supply the existing AUTH_KEY to that process and pipe a new 8–128 character password from a secret manager to `node scripts/reset-owner.mjs CURRENT_USERNAME /private/recovery.sql`. The username must match the existing lowercase owner account. The file contains only a replacement verifier and a revision update scoped to that owner. Review the file privately, apply it to the intended database, verify exactly one row changed and confirm login. The revision change invalidates old owner sessions. Protect and then retire the recovery file. Other accounts retain their existing passwords. Never rotate AUTH_KEY as a password reset.
 
 ## Automatic releases
 

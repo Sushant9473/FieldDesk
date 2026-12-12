@@ -1,7 +1,7 @@
 const utf8 = new TextEncoder();
 export async function passwordProof(username, password) {
-  if (password.length < 12 || password.length > 128)
-    throw Error("Use a password of 12 to 128 characters.");
+  if (password.length < 8 || password.length > 128)
+    throw Error("Use a password of 8 to 128 characters.");
   const key = await crypto.subtle.importKey(
     "raw",
     utf8.encode(password),
