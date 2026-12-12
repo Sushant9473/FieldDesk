@@ -51,8 +51,11 @@ import {
 } from "./model";
 import { Stat } from "./Stat";
 const Overview = lazy(() => import("./Charts"));
-import { workbook, compress } from "./exports";
-import Dialog from "./Dialog";
+// Forms, exports and image compression are only needed after the first screen.
+const Dialog = lazy(() => import("./Dialog"));
+const exports = () => import("./exports");
+const workbook = (data) => exports().then((m) => m.workbook(data));
+const compress = (file) => exports().then((m) => m.compress(file));
 import { Aging } from "./Activity";
 import Login from "./Login";
 import { passwordProof } from "./password";
@@ -338,11 +341,22 @@ export default function Desk() {
   }, [code]);
   useEffect(() => {
     if (!data || panel) return;
-    const t = setInterval(() => {
+    const refresh = () => {
       if (!document.hidden && !pending.current) reload(data.version);
-    }, 30000);
-    return () => clearInterval(t);
+    };
+    const t = setInterval(refresh, 30000);
+    // Phones resume a backgrounded tab with stale data; check right away.
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, [data, panel]);
+  const signedIn = Boolean(data);
+  useEffect(() => {
+    // Warm the forms chunk once signed in so the first dialog opens instantly.
+    if (signedIn) import("./Dialog").catch(() => {});
+  }, [signedIn]);
   function open(type, id, extra) {
     if (pending.current) return;
     // Freeze the current snapshot while confirming edits or deletions.
@@ -1316,7 +1330,11 @@ export default function Desk() {
           )}
         </div>
       </main>
-      {panel && <Dialog key={panel.type + panel.id} panel={panel} ctx={ctx} />}
+      {panel && (
+        <Suspense fallback={null}>
+          <Dialog key={panel.type + panel.id} panel={panel} ctx={ctx} />
+        </Suspense>
+      )}
       {toast && (
         <div role="status" className="toast">
           <Check size={17} />

@@ -1,33 +1,32 @@
 import { defineConfig, globalIgnores } from "eslint/config";
-import nextVitals from "eslint-config-next/core-web-vitals";
-import nextTs from "eslint-config-next/typescript";
+import js from "@eslint/js";
+import react from "eslint-plugin-react";
+import reactHooks from "eslint-plugin-react-hooks";
+import globals from "globals";
 
-const eslintConfig = defineConfig([
-  ...nextVitals,
-  ...nextTs,
+export default defineConfig([
   globalIgnores([
     "dist/**",
-    ".vinext/**",
     ".wrangler/**",
-    ".sites-runtime/**",
+    "cloudflare/.wrangler/**",
     "outputs/**",
     "work/**",
   ]),
   {
-    // The standalone Vite client does not use Next's image optimization service.
-    files: ["app/**/*.jsx"],
-    rules: { "@next/next/no-img-element": "off" },
-  },
-  {
-    files: ["components/ui/**/*.{ts,tsx}", "hooks/use-mobile.ts"],
-    rules: {
-      // These files are vendored verbatim from shadcn@4.17.0. Keep the
-      // registry source intact while applying the stricter rules to Site code.
-      "@typescript-eslint/no-unused-vars": "off",
-      "react-hooks/purity": "off",
-      "react-hooks/set-state-in-effect": "off",
+    files: ["**/*.{js,jsx,mjs}"],
+    extends: [
+      js.configs.recommended,
+      react.configs.flat.recommended,
+      react.configs.flat["jsx-runtime"],
+      reactHooks.configs.flat.recommended,
+    ],
+    languageOptions: {
+      ecmaVersion: "latest",
+      sourceType: "module",
+      parserOptions: { ecmaFeatures: { jsx: true } },
+      globals: { ...globals.browser, ...globals.node, ...globals.serviceworker },
     },
+    settings: { react: { version: "detect" } },
+    rules: { "react/prop-types": "off" },
   },
 ]);
-
-export default eslintConfig;
