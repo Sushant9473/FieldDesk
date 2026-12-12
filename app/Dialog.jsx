@@ -611,13 +611,13 @@ export default function Dialog({ panel, ctx }) {
                     label={
                       id
                         ? "New password (leave blank to keep current)"
-                        : "Password (at least 12 characters)"
+                        : "Password (at least 8 characters)"
                     }
                     name="password"
                     type="password"
                     autoComplete="new-password"
                     required={!id}
-                    minLength={12}
+                    minLength={8}
                     maxLength={128}
                   />
                 )}

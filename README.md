@@ -4,7 +4,7 @@ FieldDesk runs at [fielddesk.scalermail.com](https://fielddesk.scalermail.com) o
 
 ## First day
 
-1. On the deployment Mac, open the private one-time owner setup shortcut. Choose a username and a password of 12–128 characters. Save them in a password manager. There is no email recovery or public registration. After setup, use the regular site link.
+1. On the deployment Mac, open the private one-time owner setup shortcut. Choose a username and a password of 8–128 characters. Save them in a password manager. There is no email recovery or public registration. After setup, use the regular site link.
 2. You start in **Demo mode**. Only the owner can use the sample workspace. Select **Settings → Workspace → Live mode** and confirm your business name to start empty. The owner can return to the demo at any time. Team members always see live records.
 3. In **Team**, create supervisors first, then technicians. Give each person a unique username and password and share it privately. Users can change passwords in Settings. To reset a team password, edit the member in Team. Demo profiles cannot sign in.
 4. Before deactivating someone, reassign open work and any direct reports. Deactivation revokes their sessions.

@@ -40,12 +40,12 @@ export function ChangePassword({ username, done }) {
           />
         </label>
         <label className="field">
-          New password (12–128 characters)
+          New password (8–128 characters)
           <input
             name="next"
             type="password"
             autoComplete="new-password"
-            minLength={12}
+            minLength={8}
             maxLength={128}
             required
           />
@@ -133,10 +133,10 @@ export default function Login({ code }) {
               name="password"
               type={show ? "text" : "password"}
               required
-              minLength={12}
+              minLength={8}
               maxLength={128}
               autoComplete={code ? "new-password" : "current-password"}
-              placeholder={code ? "At least 12 characters" : "Your password"}
+              placeholder={code ? "At least 8 characters" : "Your password"}
             />
             <button
               type="button"
