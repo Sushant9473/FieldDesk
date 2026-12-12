@@ -212,6 +212,8 @@ export function workbook(data, write = download, origin = location.origin) {
   };
   const xml = (s) =>
     String(s ?? "")
+      // XML 1.0 forbids these characters; Excel rejects the sheet if present.
+      // eslint-disable-next-line no-control-regex
       .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, "")
       .replaceAll("&", "&amp;")
       .replaceAll("<", "&lt;")

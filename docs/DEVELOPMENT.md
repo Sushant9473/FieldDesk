@@ -1,6 +1,6 @@
 # FieldDesk operator guide
 
-FieldDesk uses the standalone Cloudflare Worker in `cloudflare/index.js`, the Vite client in `cloudflare/main.jsx`, D1 and private KV photos. Use this guide for the username/password release. The previous Sites starter, example database, ChatGPT sign-in notes and downloaded guides predate this deployment. The old framework commands have a `:sites` suffix. They are for historical reference only.
+FieldDesk uses the standalone Cloudflare Worker in `cloudflare/index.js`, the Vite client in `cloudflare/main.jsx`, D1 and private KV photos. Use this guide for the username/password release.
 
 ## Local setup
 
@@ -16,7 +16,7 @@ First setup writes independent random secrets to the ignored file `cloudflare/.d
 
 ## Verify a release
 
-Run `npm run verify` after a clean install. It runs lint with zero warnings, TypeScript, Node tests, Vite, a Worker dry run and the Chrome workflow suite. The test data, credentials, recovery folders and Miniflare stores are disposable. Chrome traffic is intercepted and served from local build output and a temporary Worker. CI uses a Playwright Chromium installation with CHROME_CHANNEL set to chromium. TypeScript covers the starter and the checked balance, scheduling and review rules. Browser and Worker tests cover the JavaScript application.
+Run `npm run verify` after a clean install. It runs lint with zero warnings, TypeScript, Node tests, Vite, a Worker dry run and the Chrome workflow suite. The test data, credentials, recovery folders and Miniflare stores are disposable. Chrome traffic is intercepted and served from local build output and a temporary Worker. CI uses a Playwright Chromium installation with CHROME_CHANNEL set to chromium. TypeScript checks the balance, scheduling and review rules in `app/rules.js`. Browser and Worker tests cover the JavaScript application.
 
 ## Back up the installation
 
