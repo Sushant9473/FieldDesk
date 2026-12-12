@@ -14,7 +14,7 @@
     "db:generate": "drizzle-kit generate",
     "build:cloudflare": "vite build --config cloudflare/vite.config.js",
     "dev:cloudflare": "npm run build:cloudflare && wrangler dev --config cloudflare/wrangler.jsonc --local --ip 127.0.0.1 --port 8790 --local-upstream 127.0.0.1:8790",
-    "deploy:cloudflare": "npm run verify && wrangler deploy --config cloudflare/wrangler.jsonc",
+    "deploy:cloudflare": "npm run verify && npm run check:migrations && wrangler deploy --config cloudflare/wrangler.jsonc --keep-vars && npm run check:live",
     "dev:sites": "node scripts/run-framework.mjs dev",
     "build:sites": "node scripts/run-framework.mjs build",
     "start:sites": "node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js dev --config dist/server/wrangler.json --local --persist-to .wrangler/state --ip 127.0.0.1 --inspector-port 0",
@@ -26,7 +26,9 @@
     "verify": "npm run lint -- --max-warnings 0 && npm run typecheck && npm test && npm run build && npm run test:browser",
     "backup": "node scripts/archive.mjs backup",
     "restore": "node scripts/archive.mjs restore",
-    "setup:local": "node scripts/local-setup.mjs"
+    "setup:local": "node scripts/local-setup.mjs",
+    "check:migrations": "node scripts/check-migrations.mjs",
+    "check:live": "node scripts/check-live.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",
