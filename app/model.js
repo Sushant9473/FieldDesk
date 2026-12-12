@@ -39,7 +39,8 @@ export const sum = (a, fn) =>
 
 export const short = (i) => Math.max(0, i.required - i.stock);
 export const money = (n) =>
-  "₹" + n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  (n < 0 ? "−₹" : "₹") +
+  Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 2 });
 export const date = (s, year = false) =>
   s
     ? new Date(s + "T12:00:00").toLocaleDateString("en-GB", {
@@ -90,6 +91,8 @@ export function model(records) {
     items,
     payments,
     reports,
+    expenses: get("expense").sort((a, b) => b.date.localeCompare(a.date)),
+    profile: profileOf(records),
     techs: people.filter((p) => p.role === "Technician"),
     supers: people.filter((p) => p.role === "Supervisor"),
   };
@@ -143,6 +146,7 @@ export function demo(day) {
       unit: i === 2 ? "metres" : "units",
       stock: [3, 32, 68, 58, 1, 30, 28, 75][i],
       extra: [6, 1, 100, 0, 4, 1, 2, 0][i],
+      cost: [1800, 4200, 22, 3900, 6500, 950, 5200, 8][i],
     }),
   );
   const customers = [
@@ -326,4 +330,87 @@ export function performanceRows(techs, jobs, reports, payments) {
       rate: Math.round((100 * row.done) / row.n) + "%",
     }))
     .sort((a, b) => b.done - a.done);
+}
+
+export const gstRates = [0, 5, 12, 18, 28];
+export const expenseCategories = [
+  "Fuel and travel",
+  "Salaries and wages",
+  "Material purchase",
+  "Tools and equipment",
+  "Rent and utilities",
+  "Phone and internet",
+  "Other",
+];
+export const repeats = [
+  ["", "Does not repeat"],
+  ["1", "Every month"],
+  ["3", "Every 3 months"],
+  ["6", "Every 6 months"],
+  ["12", "Every year"],
+];
+
+// The business profile is optional: older workspaces keep the built-in services.
+export function profileOf(records) {
+  const p = records.profile?.kind === "profile" ? records.profile : {};
+  return {
+    ...p,
+    services: p.services?.length ? p.services : services,
+    gstRate: gstRates.includes(p.gstRate) ? p.gstRate : 0,
+  };
+}
+
+// Visit n (0-based) of a repeating job, keeping the day of month where it exists.
+export function repeatDate(day, months, n) {
+  const [y, m, d] = day.split("-").map(Number);
+  const total = m - 1 + months * n;
+  const year = y + Math.floor(total / 12),
+    month = (total % 12) + 1;
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return [
+    year,
+    String(month).padStart(2, "0"),
+    String(Math.min(d, last)).padStart(2, "0"),
+  ].join("-");
+}
+
+const paise = (n) => Math.round(n * 100) / 100;
+
+// Job value is what the customer pays. GST is carved out of it, never added.
+export function invoiceTotals(value, rate, interstate = false) {
+  const taxable = paise(value / (1 + rate / 100));
+  const tax = paise(value - taxable);
+  const half = paise(tax / 2);
+  return {
+    taxable,
+    tax,
+    igst: interstate ? tax : 0,
+    cgst: interstate ? 0 : half,
+    sgst: interstate ? 0 : paise(tax - half),
+    total: value,
+  };
+}
+
+// Material cost uses each item's current unit cost for approved usage.
+export function materialCost(records, reports) {
+  let total = 0;
+  for (const r of reports)
+    if (r.review === "Approved")
+      for (const l of r.used || []) total += (records[l.id]?.cost || 0) * l.qty;
+  return paise(total);
+}
+
+export function jobProfit(records, job, reports, expenses) {
+  const materials = materialCost(
+    records,
+    reports.filter((r) => r.job === job.id),
+  );
+  const spent = paise(
+    expenses.filter((e) => e.job === job.id).reduce((s, e) => s + e.amount, 0),
+  );
+  return {
+    materials,
+    expenses: spent,
+    profit: paise(job.value - materials - spent),
+  };
 }

@@ -15,10 +15,14 @@ import {
   Check,
 } from "lucide-react";
 import { Badge, Empty, Avatar } from "./Desk";
+import { Invoice } from "./Invoice";
 import {
   date,
   money,
-  services,
+  gstRates,
+  expenseCategories,
+  repeats,
+  jobProfit,
   due,
   sum,
   conflicts,
@@ -51,6 +55,8 @@ export default function Dialog({ panel, ctx }) {
       from,
       techs,
       supers,
+      profile,
+      expenses,
       data,
       day,
       go,
@@ -91,6 +97,7 @@ export default function Dialog({ panel, ctx }) {
     }),
     [job, setJob] = useState(id || ""),
     [returning, sendBack] = useState(false),
+    [repeat, setRepeat] = useState(""),
     [exporting, setExport] = useState(false);
   const accounts = ["customer", "job"].includes(type) ? directory(jobs) : [];
   const selected = accounts.find((a) => a.key === account);
@@ -145,6 +152,10 @@ export default function Dialog({ panel, ctx }) {
             ? "Received today"
             : "Received this month",
     activate: "Start live workspace",
+    business: "Business details",
+    expense: "Add expense",
+    expenseDetails: "Expense",
+    invoice: j.id ? "Invoice · " + j.id : "Invoice",
   }[type];
   const editable = !tech && !["Completed", "In review"].includes(j.status);
   const desc = (lines) =>
@@ -159,8 +170,17 @@ export default function Dialog({ panel, ctx }) {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.currentTarget)),
       a = { type, id, ...f };
-    for (const k of ["stock", "extra", "amount", "value"])
+    for (const k of ["stock", "extra", "amount", "value", "visits", "gstRate"])
       if (k in f) a[k] = Number(f[k]);
+    if ("cost" in f) a.cost = f.cost === "" ? undefined : Number(f.cost);
+    if (type === "business")
+      Object.assign(a, {
+        type: "profile",
+        services: f.services
+          .split("\n")
+          .map((x) => x.trim())
+          .filter(Boolean),
+      });
     if (type === "job")
       Object.assign(a, {
         supervisor: sup,
@@ -269,9 +289,15 @@ export default function Dialog({ panel, ctx }) {
       onClick={(e) => {
         if (
           e.target === dialog &&
-          ["alerts", "details", "customer", "help", "collections"].includes(
-            type,
-          )
+          [
+            "alerts",
+            "details",
+            "customer",
+            "help",
+            "collections",
+            "invoice",
+            "expenseDetails",
+          ].includes(type)
         )
           close();
       }}
@@ -375,7 +401,11 @@ export default function Dialog({ panel, ctx }) {
                       <Pick
                         label="Service type"
                         name="service"
-                        values={services}
+                        values={
+                          j.service && !profile.services.includes(j.service)
+                            ? [...profile.services, j.service]
+                            : profile.services
+                        }
                         defaultValue={j.service}
                       />
                       <Field
@@ -403,6 +433,15 @@ export default function Dialog({ panel, ctx }) {
                         maxLength={24}
                         required={false}
                         defaultValue={existingSite?.phone}
+                      />
+                      <Field
+                        key={"gstin" + account + site}
+                        name="gstin"
+                        label="Customer GSTIN (optional)"
+                        maxLength={15}
+                        required={false}
+                        placeholder="For business customers"
+                        defaultValue={existingSite?.gstin || j.gstin}
                       />
                     </>
                   ) : (
@@ -468,9 +507,38 @@ export default function Dialog({ panel, ctx }) {
                       defaultValue={j.dueDate}
                     />
                   )}
+                  {owner && !id && (
+                    <>
+                      <Pick
+                        label="Repeat visits"
+                        name="repeat"
+                        required={false}
+                        value={repeat}
+                        onChange={(e) => setRepeat(e.target.value)}
+                        values={repeats}
+                      />
+                      {repeat && (
+                        <Field
+                          label="Number of visits"
+                          name="visits"
+                          type="number"
+                          min="2"
+                          max="24"
+                          defaultValue="4"
+                        />
+                      )}
+                      {repeat && (
+                        <p className="full">
+                          Each visit becomes its own job with this value. A
+                          later visit is left unassigned if the technician is
+                          already booked then.
+                        </p>
+                      )}
+                    </>
+                  )}
                   {owner && (
                     <Field
-                      label="Job value (₹)"
+                      label={repeat ? "Value per visit (₹)" : "Job value (₹)"}
                       type="number"
                       min={j.paid || 0}
                       step=".01"
@@ -514,6 +582,15 @@ export default function Dialog({ panel, ctx }) {
                   minLength={3}
                   maxLength={32}
                   defaultValue={obj.username}
+                />
+                <Field
+                  full
+                  label="Phone (optional)"
+                  name="phone"
+                  type="tel"
+                  maxLength={24}
+                  required={false}
+                  defaultValue={obj.phone}
                 />
                 {!data.sample && (
                   <Field
@@ -601,6 +678,18 @@ export default function Dialog({ panel, ctx }) {
                   label="Extra required"
                   defaultValue={obj.extra ?? 0}
                 />
+                {owner && (
+                  <Field
+                    name="cost"
+                    type="number"
+                    min="0"
+                    step=".01"
+                    required={false}
+                    label="Unit cost (₹, optional)"
+                    placeholder="Purchase price per unit"
+                    defaultValue={obj.cost ?? ""}
+                  />
+                )}
                 <p className="full">
                   Required stock includes planned quantities for open jobs plus
                   any extra units you enter here. Approving a report deducts
@@ -687,6 +776,37 @@ export default function Dialog({ panel, ctx }) {
                   : ""}
               </p>
               {j.dueDate && <p>Payment due · {date(j.dueDate, true)}</p>}
+              {j.visit && (
+                <p>
+                  Maintenance visit {j.visit} · Contract {j.contract}
+                </p>
+              )}
+              {!tech && r[j.technician]?.phone && (
+                <p>
+                  Technician phone ·{" "}
+                  <a className="link" href={"tel:" + r[j.technician].phone}>
+                    {r[j.technician].phone}
+                  </a>
+                </p>
+              )}
+              {owner &&
+                (() => {
+                  const p = jobProfit(r, j, reports, expenses);
+                  return (
+                    <div className="facts">
+                      {[
+                        ["Material cost", money(p.materials)],
+                        ["Job expenses", money(p.expenses)],
+                        ["Estimated profit", money(p.profit)],
+                      ].map(([k, v]) => (
+                        <div key={k}>
+                          <small>{k}</small>
+                          <b>{v}</b>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
               {j.notes && <p>{j.notes}</p>}
               {j.overlap?.length > 0 && (
                 <p className="notice">
@@ -706,6 +826,19 @@ export default function Dialog({ panel, ctx }) {
                 {!tech && j.status !== "In review" && due(j) > 0 && (
                   <button className="btn" onClick={() => open("payment", id)}>
                     Record payment
+                  </button>
+                )}
+                {!tech && (
+                  <button className="btn" onClick={() => open("invoice", id)}>
+                    Invoice
+                  </button>
+                )}
+                {owner && (
+                  <button
+                    className="btn"
+                    onClick={() => open("expense", null, id)}
+                  >
+                    Add expense
                   </button>
                 )}
                 {owner && <DeleteButton record={j} open={open} />}
@@ -1072,6 +1205,18 @@ export default function Dialog({ panel, ctx }) {
                       Your team stays in Live mode.
                     </p>
                   </section>
+                  {!data.sample && (
+                    <div className="block stack">
+                      <h3>Business details</h3>
+                      <p>
+                        Address, GSTIN, GST rate, your service list and payment
+                        details for invoices.
+                      </p>
+                      <button className="btn" onClick={() => open("business")}>
+                        Edit business details
+                      </button>
+                    </div>
+                  )}
                   {form(
                     "Save name",
                     <Field
@@ -1174,6 +1319,169 @@ export default function Dialog({ panel, ctx }) {
                 />
               </div>,
             )}
+          {type === "invoice" && j.kind === "job" && (
+            <Invoice
+              job={j}
+              profile={profile}
+              company={data.company}
+              reports={reports}
+              day={day}
+            />
+          )}
+          {type === "business" &&
+            owner &&
+            form(
+              "Save business details",
+              <>
+                <Field
+                  full
+                  label="Registered business name (optional)"
+                  name="legalName"
+                  maxLength={150}
+                  required={false}
+                  defaultValue={profile.legalName}
+                  placeholder={data.company}
+                />
+                <Field full label="Address (optional)" required={false}>
+                  <textarea
+                    name="address"
+                    maxLength={300}
+                    defaultValue={profile.address}
+                  />
+                </Field>
+                <Field
+                  label="Phone (optional)"
+                  name="phone"
+                  type="tel"
+                  maxLength={24}
+                  required={false}
+                  defaultValue={profile.phone}
+                />
+                <Field
+                  label="Email (optional)"
+                  name="email"
+                  type="email"
+                  maxLength={150}
+                  required={false}
+                  defaultValue={profile.email}
+                />
+                <Field
+                  label="GSTIN (optional)"
+                  name="gstin"
+                  maxLength={15}
+                  required={false}
+                  defaultValue={profile.gstin}
+                />
+                <Pick
+                  label="GST rate on services"
+                  name="gstRate"
+                  defaultValue={String(profile.gstRate)}
+                  values={gstRates.map((n) => [
+                    String(n),
+                    n ? n + "%" : "No GST",
+                  ])}
+                />
+                <Field full label="Services you offer (one per line)">
+                  <textarea
+                    name="services"
+                    rows={6}
+                    defaultValue={profile.services.join("\n")}
+                  />
+                </Field>
+                <Field full label="Invoice note (optional)" required={false}>
+                  <textarea
+                    name="invoiceNote"
+                    maxLength={600}
+                    defaultValue={profile.invoiceNote}
+                    placeholder="UPI ID, bank account, payment terms"
+                  />
+                </Field>
+                <p className="full">
+                  Job values are what customers pay. With a GST rate, invoices
+                  show the tax included in that amount. Existing jobs keep their
+                  service even if you remove it from the list.
+                </p>
+              </>,
+            )}
+          {type === "expense" &&
+            owner &&
+            form(
+              "Save expense",
+              <>
+                <Field
+                  label="Date"
+                  name="date"
+                  type="date"
+                  max={day}
+                  defaultValue={day}
+                />
+                <Field
+                  label="Amount (₹)"
+                  name="amount"
+                  type="number"
+                  min="0.01"
+                  step=".01"
+                />
+                <Pick
+                  full
+                  label="Category"
+                  name="category"
+                  values={expenseCategories}
+                />
+                <Pick
+                  full
+                  label="Job (optional)"
+                  name="job"
+                  required={false}
+                  defaultValue={extra || ""}
+                  values={[
+                    ["", "Not linked to a job"],
+                    ...jobs.map((x) => [x.id, x.id + " · " + x.customer]),
+                  ]}
+                />
+                <Field
+                  full
+                  label="Note (optional)"
+                  name="note"
+                  maxLength={1800}
+                  required={false}
+                />
+              </>,
+            )}
+          {type === "expenseDetails" &&
+            owner &&
+            (() => {
+              const e = expenses.find((x) => x.id === id);
+              if (!e) return <p>This expense was removed.</p>;
+              return (
+                <>
+                  <div className="facts">
+                    {[
+                      ["Date", date(e.date, true)],
+                      ["Amount", money(e.amount)],
+                      ["Category", e.category],
+                      ["Job", e.job || "—"],
+                    ].map(([k, v]) => (
+                      <div key={k}>
+                        <small>{k}</small>
+                        <b>{v}</b>
+                      </div>
+                    ))}
+                  </div>
+                  {e.note && <p>{e.note}</p>}
+                  <button
+                    className="btn removeLink"
+                    disabled={busy}
+                    onClick={() =>
+                      save({ type: "expense", id: e.id, remove: true })
+                    }
+                  >
+                    <Trash2 size={16} />
+                    Delete expense
+                  </button>
+                </>
+              );
+            })()}
           {type === "help" && (
             <>
               <h3>Getting started</h3>

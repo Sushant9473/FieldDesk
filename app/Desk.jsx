@@ -48,6 +48,7 @@ import {
   topCustomers,
   customerKey,
   directory,
+  materialCost,
 } from "./model";
 import { Stat } from "./Stat";
 const Overview = lazy(() => import("./Charts"));
@@ -405,6 +406,7 @@ export default function Desk() {
   }
   async function save(action, files) {
     if (pending.current) return;
+    let reopen = null;
     pending.current = true;
     setBusy(true);
     warn("");
@@ -484,8 +486,12 @@ export default function Desk() {
                 ? "Live workspace ready"
                 : action.type === "report"
                   ? "Report submitted for review"
-                  : "Changes saved",
+                  : action.type === "start"
+                    ? "Job started"
+                    : "Changes saved",
       );
+      // Keep the job open after starting it so the report is one tap away.
+      if (loaded && action.type === "start") reopen = action.id;
     } catch (e) {
       warn(
         e.message === "Failed to fetch"
@@ -496,6 +502,7 @@ export default function Desk() {
       setBusy(false);
       pending.current = false;
     }
+    if (reopen) open("details", reopen);
   }
   function clearDraft(id) {
     setDrafts((old) => {
@@ -525,7 +532,8 @@ export default function Desk() {
   const { me, records: r, day, company, sample } = data,
     owner = me.role === "Owner",
     tech = me.role === "Technician",
-    { jobs, people, items, reports, payments, techs, corrections } = all;
+    { jobs, people, items, reports, payments, techs, corrections, expenses } =
+      all;
   const name = (id) => actorName(r, id),
     when = focusDay || day,
     from = shift(day, 1 - period),
@@ -575,6 +583,14 @@ export default function Desk() {
       current === "Payments" && payTab === "History"
         ? payments.filter((p) => inRange(p.date) && match(r[p.job]))
         : [],
+    spent =
+      current === "Payments" && payTab === "Expenses"
+        ? expenses.filter(
+            (e) =>
+              inRange(e.date) &&
+              has(e.category, e.note, e.job, r[e.job]?.customer || ""),
+          )
+        : [],
     viewReports =
       current === "Reports" ? reports.filter((a) => match(r[a.job])) : [],
     shownItems = items.filter(
@@ -590,6 +606,14 @@ export default function Desk() {
           .filter((j) => j.date === when)
           .sort((a, b) => a.time.localeCompare(b.time))
       : [];
+  const supervisors = people.filter((p) => p.role === "Supervisor"),
+    setup = [
+      // [done, label, dialog to open or screen to show]
+      [supervisors.length > 0, "Add a supervisor", "person"],
+      [people.some((p) => p.role === "Technician"), "Add a technician", "Team"],
+      [items.length > 0, "Add materials you stock", "Materials"],
+      [jobs.length > 0, "Create your first job", "job"],
+    ];
   const pageOf = (list) => list.slice(page * 12, page * 12 + 12),
     pg = (list) => <Pager n={list.length} page={page} setPage={setPage} />;
   const person = (id) => (
@@ -609,7 +633,7 @@ export default function Desk() {
         {j.customer}
       </button>
     );
-  const jobTable = (list, calendar = false) => (
+  const jobTable = (list, calendar = false, none = "No jobs here yet.") => (
     <Table
       heads={[
         "Job ID",
@@ -633,7 +657,7 @@ export default function Desk() {
         />,
       ])}
       action={(i) => open("details", list[i].id)}
-      empty={q ? "No matching jobs." : "No jobs here yet."}
+      empty={q ? "No matching jobs." : none}
     />
   );
   const tabs = (names) => (
@@ -674,7 +698,9 @@ export default function Desk() {
         : current === "Materials"
           ? ["Add material", "item"]
           : current === "Payments"
-            ? ["Record payment", "payment"]
+            ? owner && filter === "Expenses"
+              ? ["Add expense", "expense"]
+              : ["Record payment", "payment"]
             : null;
   const alerts =
     needsCorrection.length +
@@ -737,6 +763,44 @@ export default function Desk() {
   const customers =
     current === "Reports" && reportTab === "Top customers"
       ? topCustomers(jobs)
+      : [];
+  const profit =
+    owner && current === "Reports" && reportTab === "Profit"
+      ? Array.from({ length: 6 }, (_, n) => {
+          const [y, m] = day.split("-").map(Number),
+            at = new Date(Date.UTC(y, m - 1 - n, 1)),
+            month = at.toISOString().slice(0, 7),
+            inMonth = (d) => d?.startsWith(month),
+            earned = sum(
+              jobs.filter((j) => j.status === "Completed" && inMonth(j.date)),
+              (j) => j.value,
+            ),
+            collected = sum(
+              payments.filter((p) => inMonth(p.date)),
+              (p) => p.amount,
+            ),
+            materials = materialCost(
+              r,
+              reports.filter((a) => inMonth(a.date)),
+            ),
+            costs = sum(
+              expenses.filter((e) => inMonth(e.date)),
+              (e) => e.amount,
+            );
+          return {
+            label: at.toLocaleDateString("en-GB", {
+              month: "short",
+              year: "numeric",
+              timeZone: "UTC",
+            }),
+            earned,
+            collected,
+            materials,
+            expenses: costs,
+            profit: Math.round((earned - materials - costs) * 100) / 100,
+            cash: Math.round((collected - costs) * 100) / 100,
+          };
+        })
       : [];
   return (
     <div className={"app " + (nav ? "opened " : "") + (mini ? "mini" : "")}>
@@ -920,15 +984,31 @@ export default function Desk() {
           )}
           {current === "Dashboard" && (
             <>
-              {!sample && owner && people.length === 0 && (
-                <div className="panel hint between">
-                  <p>
-                    Add a supervisor and technician to assign your first job.
-                  </p>
-                  <button className="link" onClick={() => open("person")}>
-                    Add supervisor
-                  </button>
-                </div>
+              {!sample && owner && setup.some(([done]) => !done) && (
+                <section className="panel hint stack" aria-label="Setup">
+                  <h2>Set up your business</h2>
+                  <ol className="setup">
+                    {setup.map(([done, label, target]) => (
+                      <li key={label} className={done ? "done" : ""}>
+                        {done ? <Check size={16} /> : <span aria-hidden />}
+                        {done ? (
+                          label
+                        ) : (
+                          <button
+                            className="link"
+                            onClick={() =>
+                              ["person", "job"].includes(target)
+                                ? open(target)
+                                : go(target)
+                            }
+                          >
+                            {label}
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                </section>
               )}
               <div className="dailyQueue" aria-label="Daily actions">
                 <button className="btn" onClick={() => go("Schedule")}>
@@ -957,6 +1037,17 @@ export default function Desk() {
                     ),
                 )}
               </div>
+              {(!owner || todayJobs.length > 0) && (
+                <section className="panel">
+                  <div className="between bar">
+                    <h2>{tech ? "My visits today" : "Today’s visits"}</h2>
+                    <button className="link" onClick={() => go("Schedule")}>
+                      Open schedule
+                    </button>
+                  </div>
+                  {jobTable(todayJobs, true, "No visits scheduled today.")}
+                </section>
+              )}
               <Suspense fallback={<p>Loading charts…</p>}>
                 <Overview
                   {...{ jobs, payments, day, period, go, tech, open }}
@@ -977,7 +1068,9 @@ export default function Desk() {
             <section className="panel">
               <div className="between bar wrap">
                 <div className="row wrap">
-                  <h2>{selected.length} jobs</h2>
+                  <h2>
+                    {selected.length} {selected.length === 1 ? "job" : "jobs"}
+                  </h2>
                   <button
                     className="link"
                     onClick={() => {
@@ -1068,7 +1161,9 @@ export default function Desk() {
                     })}
                     <b>{d.slice(-2)}</b>
                     <small>
-                      {jobs.filter((j) => j.date === d).length} jobs
+                      {((n) => n + (n === 1 ? " job" : " jobs"))(
+                        jobs.filter((j) => j.date === d).length,
+                      )}
                     </small>
                   </button>
                 ))}
@@ -1083,6 +1178,7 @@ export default function Desk() {
                 heads={[
                   "Team member",
                   "Role",
+                  "Phone",
                   "Supervisor",
                   "Active jobs",
                   "Access",
@@ -1090,6 +1186,18 @@ export default function Desk() {
                 rows={roster.map((p) => [
                   person(p.id),
                   p.role,
+                  p.phone ? (
+                    <a
+                      key="phone"
+                      className="link"
+                      href={"tel:" + p.phone}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {p.phone}
+                    </a>
+                  ) : (
+                    "—"
+                  ),
                   p.supervisor ? name(p.supervisor) : "—",
                   jobs.filter(
                     (j) =>
@@ -1116,10 +1224,18 @@ export default function Desk() {
                 )}
               </div>
               <Table
-                heads={["Material", "Unit", "In stock", "Required", "Shortage"]}
+                heads={[
+                  "Material",
+                  "Unit",
+                  ...(owner ? ["Unit cost"] : []),
+                  "In stock",
+                  "Required",
+                  "Shortage",
+                ]}
                 rows={shownItems.map((i) => [
                   <b key="name">{i.name}</b>,
                   i.unit,
+                  ...(owner ? [i.cost ? money(i.cost) : "—"] : []),
                   i.stock,
                   i.required,
                   short(i) ? (
@@ -1171,8 +1287,44 @@ export default function Desk() {
                 ))}
               </div>
               <section className="panel">
-                {tabs(["Outstanding", "History", "Aging"])}
-                {payTab === "Aging" ? (
+                {tabs(
+                  owner
+                    ? ["Outstanding", "History", "Aging", "Expenses"]
+                    : ["Outstanding", "History", "Aging"],
+                )}
+                {payTab === "Expenses" && owner ? (
+                  <>
+                    <div className="between bar wrap">
+                      <p>
+                        {money(sum(spent, (e) => e.amount))} spent ·{" "}
+                        {spent.length}{" "}
+                        {spent.length === 1 ? "expense" : "expenses"}
+                      </p>
+                      <button
+                        className="btn primary"
+                        onClick={() => open("expense")}
+                      >
+                        <Plus size={16} />
+                        Add expense
+                      </button>
+                    </div>
+                    <Table
+                      heads={["Date", "Category", "Note", "Job", "Amount"]}
+                      rows={pageOf(spent).map((e) => [
+                        date(e.date, true),
+                        e.category,
+                        e.note || "—",
+                        e.job || "—",
+                        <b key="amount">{money(e.amount)}</b>,
+                      ])}
+                      action={(i) =>
+                        open("expenseDetails", pageOf(spent)[i].id)
+                      }
+                      empty="Record fuel, wages, rent and purchases to see your real profit."
+                    />
+                    {pg(spent)}
+                  </>
+                ) : payTab === "Aging" ? (
                   <Aging jobs={unpaid} day={day} open={open} />
                 ) : payTab === "Outstanding" ? (
                   <>
@@ -1259,7 +1411,9 @@ export default function Desk() {
               {tabs(
                 tech
                   ? ["Job reports"]
-                  : ["Job reports", "Performance", "Top customers"],
+                  : owner
+                    ? ["Job reports", "Profit", "Performance", "Top customers"]
+                    : ["Job reports", "Performance", "Top customers"],
               )}
               {reportTab === "Job reports" ? (
                 <>
@@ -1285,6 +1439,42 @@ export default function Desk() {
                     action={(i) => open("details", pageOf(viewReports)[i].job)}
                   />
                   {pg(viewReports)}
+                </>
+              ) : reportTab === "Profit" && owner ? (
+                <>
+                  <div className="bar">
+                    <p>
+                      Earned is the value of jobs completed in the month.
+                      Material cost uses approved usage at today’s unit costs.
+                      Profit = earned − materials − expenses. Cash = collected −
+                      expenses.
+                    </p>
+                  </div>
+                  <Table
+                    heads={[
+                      "Month",
+                      "Earned",
+                      "Collected",
+                      "Materials",
+                      "Expenses",
+                      "Profit",
+                      "Cash",
+                    ]}
+                    rows={profit.map((m) => [
+                      m.label,
+                      money(m.earned),
+                      money(m.collected),
+                      money(m.materials),
+                      money(m.expenses),
+                      <b
+                        key="profit"
+                        className={m.profit < 0 ? "negative" : ""}
+                      >
+                        {money(m.profit)}
+                      </b>,
+                      money(m.cash),
+                    ])}
+                  />
                 </>
               ) : reportTab === "Performance" ? (
                 <>

@@ -1538,3 +1538,109 @@ details form { margin-top: 14px; }
   margin-bottom: 10px;
   width: 100%;
 }
+.setup {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.setup li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+}
+.setup li > span {
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--line);
+  border-radius: 50%;
+}
+.setup li.done {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.setup li.done svg {
+  color: #1f9d6b;
+}
+.invoice {
+  display: grid;
+  gap: 18px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+}
+.invoice p {
+  margin: 2px 0;
+}
+.invoice h2 {
+  font-size: 1.15rem;
+}
+.invoiceMeta {
+  text-align: right;
+}
+.invoice table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.invoice th,
+.invoice td {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.invoice .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.invoice tfoot td {
+  border-bottom: none;
+  padding: 4px 0;
+}
+.invoice tr.total td {
+  font-weight: 700;
+  border-top: 1px solid var(--line);
+}
+.invoice .note {
+  white-space: pre-line;
+  color: var(--muted);
+}
+@media print {
+  @page {
+    margin: 14mm;
+  }
+  body * {
+    visibility: hidden;
+  }
+  .invoice,
+  .invoice * {
+    visibility: visible;
+  }
+  dialog,
+  dialog .modal,
+  dialog .inside {
+    position: static;
+    overflow: visible;
+    max-height: none;
+    box-shadow: none;
+    border: none;
+  }
+  .invoice {
+    position: absolute;
+    inset: 0 0 auto 0;
+    border: none;
+  }
+  .noPrint {
+    display: none !important;
+  }
+}
+.invoiceHead {
+  align-items: flex-start;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}

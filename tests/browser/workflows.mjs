@@ -88,6 +88,18 @@ const b = (name) => p.getByRole("button", { name, exact: true }),
     await (await reload).finished();
     await p.locator("dialog").waitFor({ state: "hidden" });
     await p.locator(".toast").waitFor();
+  },
+  // Starting a job keeps it open so the report is one tap away.
+  start = async () => {
+    const reload = p.waitForResponse(
+      (r) =>
+        r.request().method() === "GET" &&
+        r.url().includes("api/desk?mode=") &&
+        !r.url().includes("photo="),
+    );
+    await b("Start job").last().click();
+    await (await reload).finished();
+    await b("Submit report").waitFor();
   };
 const login = async (name, setup = false) => {
   await p.goto(host + (setup ? "#setup=" + code : ""));
@@ -177,8 +189,7 @@ try {
   await login("tech");
   assert.equal((await width())[1], 375);
   await row();
-  await save("Start job");
-  await row();
+  await start();
   await click("Submit report");
   async function report(amount) {
     await fill("start", "09:00");
@@ -186,8 +197,10 @@ try {
     await fill("work", "Installed cable");
     await fill("amount", amount);
     await field("confirmed").selectOption("Yes");
-    await click("Add item");
-    await p.getByLabel("Item", { exact: true }).selectOption({ index: 1 });
+    // The planned material is filled in; the technician only adjusts it.
+    const used = p.getByLabel("Item", { exact: true });
+    assert.equal(await used.count(), 1);
+    assert.notEqual(await used.inputValue(), "");
     for (const photo of ["before", "after"])
       await field(photo).setInputFiles("public/icon-192.png");
   }
@@ -238,8 +251,7 @@ try {
   await row();
   await save("Approve report");
   await p.locator("tbody tr").nth(1).locator("td").first().click();
-  await save("Start job");
-  await p.locator("tbody tr").nth(1).locator("td").first().click();
+  await start();
   await click("Submit report");
   await report("300");
   await fill("filingReason", "Technician phone unavailable");
@@ -310,6 +322,34 @@ try {
     Object.values(await read()).filter((r) => r.kind === "payment").length,
     3,
   );
+  // Business details drive the invoice; expenses feed the profit report.
+  await click("Settings");
+  await click("Edit business details");
+  await fill("legalName", "Review Services Pvt Ltd");
+  await fill("gstin", "27aabcs1234f1z5");
+  await field("gstRate").selectOption("18");
+  await field("services").fill("CCTV\nAMC servicing");
+  await fill("invoiceNote", "UPI: review@bank");
+  await save("Save business details");
+  await click("Jobs");
+  await row();
+  await click("Invoice");
+  const invoice = await p.locator(".invoice").innerText();
+  for (const text of [
+    /Tax invoice/,
+    /27AABCS1234F1Z5/,
+    /CGST 9%/,
+    /UPI: review@bank/,
+  ])
+    assert.match(invoice, text);
+  await click("Close");
+  await row();
+  await click("Add expense");
+  await fill("amount", "450");
+  await save("Save expense");
+  await click("Reports");
+  await click("Profit");
+  assert.match(await p.locator("tbody").innerText(), /₹450/);
   assert.deepEqual(errors, []);
   console.log("Passed desktop and mobile workflows for three roles.");
 } catch (e) {
