@@ -1,13 +1,13 @@
 # FieldDesk
 
-A private field-service tracker for owners, supervisors and technicians. Open the hosted site to manage your team. This Desktop folder contains the source code. Editing a file here will not change the hosted version until you publish it again.
+FieldDesk runs at [fielddesk.scalermail.com](https://fielddesk.scalermail.com) on a standalone Cloudflare Worker. Owner, supervisor and technician accounts use usernames and passwords.
 
 ## First day
 
-1. Sign in with the ChatGPT account that owns the Site. The sample workspace is isolated. Use it for a practice job, including an approval and a collection. Do not enter real records until you have switched.
-2. Open **Settings → Workspace** or select the current mode in the header. Choose **Demo mode** for sample data or **Live mode** for business records. The first time you start Live mode, enter your business name and confirm. Switch back anytime. The owner’s browser remembers the last mode. Team members always use live records. Jobs, names, payments, stock, photos and exports stay separate.
-3. In **Team**, add your four supervisors first. Add each technician using their ChatGPT sign-in email and select their supervisor. You can use different team sizes.
-4. Use the Site sharing controls to give each authorized person **viewer** access. Adding a member to the tracker does not send a message or change Site sharing. Both the matching email in Team and Site access are required. For a departure, reassign their open jobs, set the member inactive and remove Site access.
+1. On the deployment Mac, open the private one-time owner setup shortcut. Choose a username and a password of 12–128 characters. Save them in a password manager. There is no email recovery or public registration. After setup, use the regular site link.
+2. You start in **Demo mode**. Only the owner can use the sample workspace. Select **Settings → Workspace → Live mode** and confirm your business name to start empty. The owner can return to the demo at any time. Team members always see live records.
+3. In **Team**, create supervisors first, then technicians. Give each person a unique username and password and share it privately. Users can change passwords in Settings. To reset a team password, edit the member in Team. Demo profiles cannot sign in.
+4. Before deactivating someone, reassign open work and any direct reports. Deactivation revokes their sessions.
 5. Add materials, stock and units. Enter additional demand only for requirements not already listed on jobs. Use **New job** to enter the customer, address, contract value, schedule, supervisor, technician and planned stock. Work can be assigned to a technician later.
 6. On a phone, open the same link and choose **Add to Home Screen** from the browser menu. Internet access is required. FieldDesk uses IST and INR.
 
@@ -19,15 +19,23 @@ A private field-service tracker for owners, supervisors and technicians. Open th
 - Dashboard counts and outstanding balances use the scheduled date. Collections use the payment date. Select the period at the top. Job activity shows current completion for each scheduled day. Payments shows total outstanding across dates. Reports ranks assigned technicians by completed count, shows completion rates and groups the top three customers by recorded name.
 - Keep customer names consistent so visits group correctly. Select a customer name to see their history. Active screens refresh every 30 seconds outside forms. If someone edits the same job, refresh and check it before re-entering an update.
 
+## Owner deletion controls
+
+Open an existing profile in Team, a material in Materials or a job in Jobs to find its delete button. Reports and verified payments can be deleted separately inside the job. Only the owner can delete records. Review the impact and confirm, or choose Cancel.
+
+- Deleting a supervisor lets you move their team and open work to another active supervisor or leave them unassigned. Removing a live member also revokes their sign-in and sessions.
+- A material on a pending report requires review first. Past reports retain the material name. Removing an approved report restores the quantities deducted from stock for items still in inventory and removes its linked payment. Deleting a job removes its reports, photos and payments. Deleting a payment adjusts the recorded balance without issuing a refund.
+- In Live mode, **Settings → Delete workspace** asks for the current owner password. It clears live data, team accounts and prior live history and returns the owner to Demo mode. The owner login and demo survive. **Reset demo workspace** only restores the sample workspace and also requires the password.
+- Individual deletions keep change history. Photo access ends immediately. Cloudflare storage cleanup runs in batches and retries on subsequent owner dashboard requests. Existing downloaded exports remain on the devices where they were saved.
+
 ## Backups and privacy
 
 The owner can export a five-sheet Excel workbook or a JSON snapshot with change history in Settings. Keep downloaded copies in a private location. Photos are stored separately and require authorized access. Save important images separately from the report if you need independent copies. There is no automatic email backup or one-click import. The database records successful changes in the same transaction as each update.
 
-## Development
+## Deployment
 
-The application runs on the Sites Vinext starter using a D1 database, private R2 files and Sites sign-in. Use the same Site project for updates. The owner bootstrap checks the original account email digest and binds its Site-specific user ID. Never expose a local development server as a shared production endpoint.
-
-- Run `node --test tests/*.mjs` for application workflow, role, balance and Excel tests.
-- See [development instructions](docs/DEVELOPMENT.md) for the build, D1 migrations and the local mock sign-in. The Desktop project already has the local migration applied. Local records are isolated test fixtures.
-- The worker entry is in `worker/index.ts`, the API in `app/api/desk/route.js`, permissions and transitions in `app/engine.js`, and client screens in `app/Desk.jsx`, `app/Dialog.jsx` and `app/Charts.jsx`.
-- Use native Sites publishing to apply the included migrations and bind storage. Hosting allowances and future charges depend on the connected account. No paid third-party integrations are configured.
+- The production entry points are `cloudflare/main.jsx` and `cloudflare/index.js`. The Worker serves the Vite build, authenticates sessions and scopes the API. The original Sites starter files are unused by this deployment.
+- Run `node --test tests/*.mjs` with Node 22.13+ and dependencies installed. Tests use a temporary local database. Build with `npm run build:cloudflare`.
+- For local use, apply `npx wrangler d1 migrations apply fielddesk-mvp --local --config cloudflare/wrangler.jsonc` and run `npm run dev:cloudflare`. Local setup uses independent secrets in `cloudflare/.dev.vars` and a separate database. Never copy a production setup link into local testing.
+- For production changes, check the target in `cloudflare/wrangler.jsonc`, review and apply pending migrations with the same command using `--remote` instead of `--local`, then run `npm run deploy:cloudflare`. Keep the Worker’s existing `AUTH_KEY` secret. Changing it invalidates password verifiers. The one-time setup token is checked against `SETUP_HASH` and cannot create another owner once initialized.
+- Check Workers, D1 and KV usage in the Cloudflare dashboard. KV stores private photos, including demo uploads. New photos can take time to become visible across locations. At the free storage limit new uploads can fail. Archive important photos separately.

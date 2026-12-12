@@ -1428,3 +1428,54 @@ input[type="date"] {
     display: none;
   }
 }
+
+.loginScreen {
+  min-height: 100dvh;
+  background: radial-gradient(ellipse at 50% 30%, #eeebff, #f6f7fb 68%);
+}
+.loginCard {
+  width: min(100%, 418px);
+  display: grid;
+  gap: 20px;
+  padding: clamp(24px, 5vw, 38px);
+  background: white;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 54px #1d165510;
+  border-radius: 22px;
+}
+.loginCard .row b { font-size: 1.25rem; letter-spacing: -0.8px; }
+.loginCard h1 { font-size: 1.6rem; margin-bottom: 6px; }
+.loginCard small { text-align: center; }
+.loginCard input, .loginCard .btn { min-height: 46px; font-size: 1rem; }
+.loginCard .btn { justify-content: center; }
+.passwordBox { position: relative; }
+.passwordBox input { padding-right: 46px; }
+.passwordBox button { position: absolute; right: 0; top: 0; padding: 13px; color: var(--muted); }
+.authError { color: #af2846; }
+details summary { cursor: pointer; color: var(--accent); font-size: .9rem; }
+details form { margin-top: 14px; }
+
+.removeArea {
+  border: 1px solid #f1cdd1;
+  background: #fff9f9;
+  padding: 16px;
+  border-radius: 12px;
+}
+.removeArea h3, .btn.removeLink {
+  color: #ad2438;
+}
+.btn.removeLink {
+  border-color: #efcbd0;
+  align-self: flex-start;
+  margin-block: 3px;
+}
+.btn.removeLink:hover {background: #fff0f1;}
+.btn.destructive {background: #b8233c; color: white; border-color: #b8233c;}
+.btn.destructive:hover {background: #9c1930;}
+.field select {
+  background: white;
+  padding: 10px;
+  border-radius: 9px;
+  border: 1px solid #d9ddea;
+}

@@ -1,3 +1,5 @@
+import { ConfirmDelete, ConfirmWorkspace, DeleteButton } from "./Remove";
+import { recordLabel } from "./deletion";
 import { workspaceUrl } from "./workspace";
 import { useRef, useState, useEffect } from "react";
 import {
@@ -15,6 +17,8 @@ import {
 import { Badge, Select, Empty, Avatar } from "./Desk";
 import { date, money, services, due, short, sum } from "./model";
 import { download } from "./exports";
+import { ChangePassword } from "./Login";
+import { accountRequest } from "./password";
 const methods = ["UPI", "Cash", "Bank transfer", "Card", "Other"];
 function Field({ label, full, children, ...props }) {
   return (
@@ -160,6 +164,10 @@ export default function Dialog({ panel, ctx }) {
     details: j.id + " · " + j.service,
     customer: id,
     settings: "Settings",
+    delete: type === "delete" ? "Delete " + recordLabel(obj) + "?" : "",
+    deleteWorkspace: data.sample
+      ? "Reset demo workspace?"
+      : "Delete live workspace?",
     help: "Help & support",
     alerts: "Notifications",
     collections: id === "today" ? "Received today" : "Received this month",
@@ -167,7 +175,8 @@ export default function Dialog({ panel, ctx }) {
   }[type];
   const editable = !tech && !["Completed", "In review"].includes(j.status);
   const desc = (lines) =>
-    lines.map((l) => name(l.id) + " × " + l.qty).join(", ") || "None";
+    lines.map((l) => (l.name || name(l.id)) + " × " + l.qty).join(", ") ||
+    "None";
   const balance = job && r[job]?.kind === "job" ? due(r[job]) : 0;
   function submit(e) {
     e.preventDefault();
@@ -297,6 +306,10 @@ export default function Dialog({ panel, ctx }) {
           </button>
         </div>
         <div className="inside stack">
+          {owner && type === "delete" && <ConfirmDelete id={id} ctx={ctx} />}
+          {owner && type === "deleteWorkspace" && (
+            <ConfirmWorkspace ctx={ctx} />
+          )}
           {data.sample &&
             ["job", "report", "payment", "person", "item"].includes(type) && (
               <small className="notice">
@@ -421,12 +434,30 @@ export default function Dialog({ panel, ctx }) {
                   defaultValue={obj.name}
                 />
                 <Field
-                  label="ChatGPT sign-in email"
+                  label="Username"
                   full
-                  name="email"
-                  type="email"
-                  defaultValue={obj.email}
+                  name="username"
+                  autoComplete="off"
+                  minLength={3}
+                  maxLength={32}
+                  defaultValue={obj.username}
                 />
+                {!data.sample && (
+                  <Field
+                    full
+                    label={
+                      id
+                        ? "New password (leave blank to keep current)"
+                        : "Password (at least 12 characters)"
+                    }
+                    name="password"
+                    type="password"
+                    autoComplete="new-password"
+                    required={!id}
+                    minLength={12}
+                    maxLength={128}
+                  />
+                )}
                 <Pick
                   label="Role"
                   disabled={!!id}
@@ -454,9 +485,9 @@ export default function Dialog({ panel, ctx }) {
                   />
                 )}
                 <p className="full">
-                  After adding a member to the live workspace, grant their
-                  account viewer access in the Site’s sharing settings. Adding a
-                  name here does not send an invitation.
+                  {data.sample
+                    ? "Demo profiles cannot sign in."
+                    : "Share the login privately. Changing a username requires a new password."}
                 </p>
               </>,
             )}
@@ -647,6 +678,7 @@ export default function Dialog({ panel, ctx }) {
                     Record payment
                   </button>
                 )}
+                {owner && <DeleteButton record={j} open={open} />}
                 {j.technician &&
                   ["Not started", "Incomplete", "Rescheduled"].includes(
                     j.status,
@@ -712,7 +744,11 @@ export default function Dialog({ panel, ctx }) {
                     ) : (
                       <small>Example report · No photos attached</small>
                     )}
+                    {a.paymentRemoved && (
+                      <small>Verified payment deleted</small>
+                    )}
                     {a.reason && <p>Returned · {a.reason}</p>}
+                    {owner && <DeleteButton record={a} open={open} />}
                     {a.review === "Pending" &&
                       !tech &&
                       (!returning ? (
@@ -774,10 +810,13 @@ export default function Dialog({ panel, ctx }) {
                   {payments
                     .filter((a) => a.job === id)
                     .map((p) => (
-                      <p className="between" key={p.id}>
-                        {date(p.date, true)} · {p.method} · {name(p.by)}{" "}
-                        <b>{money(p.amount)}</b>
-                      </p>
+                      <div className="between wrap" key={p.id}>
+                        <p>
+                          {date(p.date, true)} · {p.method} · {name(p.by)}{" "}
+                          <b>{money(p.amount)}</b>
+                        </p>
+                        {owner && <DeleteButton record={p} open={open} />}
+                      </div>
                     ))}
                 </div>
               )}
@@ -873,7 +912,7 @@ export default function Dialog({ panel, ctx }) {
                   <h3>
                     {me.name} · {me.role}
                   </h3>
-                  <small>{me.email}</small>
+                  <small>{me.username}</small>
                 </div>
               </div>
               {owner && (
@@ -940,17 +979,51 @@ export default function Dialog({ panel, ctx }) {
                       </button>
                     </div>
                   </div>
+                  <section className="removeArea stack">
+                    <h3>
+                      {data.sample
+                        ? "Reset demo workspace"
+                        : "Delete workspace"}
+                    </h3>
+                    <p>
+                      {data.sample
+                        ? "Restore the original sample data. To delete a live workspace, switch to Live mode first."
+                        : "Erase all live records and team accounts. Your owner login and demo will remain."}
+                    </p>
+                    <button
+                      className="btn removeLink"
+                      disabled={busy || exporting}
+                      onClick={() => open("deleteWorkspace")}
+                    >
+                      <Trash2 size={16} />
+                      {data.sample
+                        ? "Reset demo workspace"
+                        : "Delete workspace"}
+                    </button>
+                  </section>
                 </>
               )}
               <p>India Standard Time · Indian rupees (₹)</p>
-              <a
+              <ChangePassword
+                username={me.username}
+                done={() => {
+                  close();
+                  flash("Password updated");
+                }}
+              />
+              <button
                 className="btn"
-                href="/signout-with-chatgpt?return_to=/"
-                target="_top"
+                onClick={async () => {
+                  try {
+                    await accountRequest("logout", {});
+                    location.replace("/");
+                  } catch {
+                    flash("Could not sign out. Reconnect and try again.");
+                  }
+                }}
               >
-                <LogOut size={17} />
-                Sign out
-              </a>
+                <LogOut size={17} /> Sign out
+              </button>
             </>
           )}
           {type === "activate" &&
@@ -977,9 +1050,8 @@ export default function Dialog({ panel, ctx }) {
               <p>
                 Owners can switch between Demo mode and Live mode in Settings.
                 This browser remembers the last mode. In Live mode, add
-                supervisors, technicians and stock. Grant matching sign-in
-                emails viewer access in the Site’s share menu. Keep editing
-                access with the owner.
+                supervisors, technicians and stock. Set a username and password
+                for each member in Team. Only the owner can open the demo.
               </p>
               <h3>Field visits</h3>
               <p>
@@ -1001,6 +1073,9 @@ export default function Dialog({ panel, ctx }) {
                 Screen. A connection is required to read and save records.
               </p>
             </>
+          )}
+          {owner && id && ["person", "item", "job"].includes(type) && (
+            <DeleteButton record={obj} open={open} />
           )}
           {warning && (
             <div className="error" role="alert">

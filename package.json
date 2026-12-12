@@ -11,7 +11,10 @@
     "build": "node scripts/run-framework.mjs build",
     "start": "node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js dev --config dist/server/wrangler.json --local --persist-to .wrangler/state --ip 127.0.0.1 --inspector-port 0",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "build:cloudflare": "vite build --config cloudflare/vite.config.js",
+    "dev:cloudflare": "npm run build:cloudflare && wrangler dev --config cloudflare/wrangler.jsonc --local --ip 127.0.0.1 --port 8790 --local-upstream 127.0.0.1:8790",
+    "deploy:cloudflare": "npm run build:cloudflare && wrangler deploy --config cloudflare/wrangler.jsonc"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",

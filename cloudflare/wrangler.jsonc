@@ -1,0 +1,31 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "fielddesk-mvp",
+  "main": "index.js",
+  "compatibility_date": "2026-05-15",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "fielddesk.scalermail.com", "custom_domain": true }],
+  "assets": {
+    "directory": "../dist/fielddesk",
+    "binding": "ASSETS",
+    "run_worker_first": ["/", "/index.html", "/api/*"],
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "fielddesk-mvp",
+      "database_id": "7c7753da-d6da-40d5-ab73-63224dc7ef76",
+    },
+  ],
+  "kv_namespaces": [
+    { "binding": "PHOTOS", "id": "d2a1935b17b84c9086bdfca63e4d964a" },
+  ],
+  "ratelimits": [
+    {
+      "name": "AUTH_LIMIT",
+      "namespace_id": "734021",
+      "simple": { "limit": 15, "period": 60 },
+    },
+  ],
+}

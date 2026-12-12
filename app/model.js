@@ -99,7 +99,7 @@ export function demo(day) {
       id: "p" + i,
       kind: "person",
       name,
-      email: "user" + i + "@example.com",
+      username: "user" + i,
       role: i < 4 ? "Supervisor" : "Technician",
       supervisor: i < 4 ? "" : "p" + Math.floor((i - 4) / 3),
       active: true,
@@ -209,6 +209,7 @@ export function demo(day) {
         add({
           kind: "payment",
           id: "pay" + seq,
+          ref: status === "Completed" ? "rep" + seq : "",
           job: id,
           amount: paid,
           by: technician,

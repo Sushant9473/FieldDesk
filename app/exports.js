@@ -11,22 +11,23 @@ export function download(content, name, mime = "application/octet-stream") {
 export async function compress(file) {
   const img = await createImageBitmap(file),
     canvas = document.createElement("canvas"),
-    scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+    scale = Math.min(1, 1280 / Math.max(img.width, img.height));
   canvas.width = Math.max(1, img.width * scale);
   canvas.height = Math.max(1, img.height * scale);
   canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
   img.close();
   const jpeg = (quality) =>
     new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-  let out = await jpeg(0.76);
-  if (out.size > 1400000) out = await jpeg(0.5);
+  let out = await jpeg(0.72);
+  if (out.size > 250000) out = await jpeg(0.5);
   return out;
 }
 export function workbook(data, write = download, origin = location.origin) {
   const { records: r, day } = data,
     { jobs, reports, people, payments, items } = model(r),
     name = (id) => r[id]?.name || (id === "owner" ? "Owner" : ""),
-    list = (lines) => lines.map((l) => name(l.id) + " × " + l.qty).join(", ");
+    list = (lines) =>
+      lines.map((l) => (l.name || name(l.id)) + " × " + l.qty).join(", ");
   const sheets = {
     Jobs: [
       [
@@ -117,7 +118,7 @@ export function workbook(data, write = download, origin = location.origin) {
     Team: [
       [
         "Name",
-        "Email",
+        "Username",
         "Role",
         "Supervisor",
         "Status",
@@ -131,7 +132,7 @@ export function workbook(data, write = download, origin = location.origin) {
         );
         return [
           p.name,
-          p.email,
+          p.username,
           p.role,
           name(p.supervisor),
           p.active ? "Active" : "Inactive",

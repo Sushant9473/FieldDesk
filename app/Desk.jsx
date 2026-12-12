@@ -17,7 +17,6 @@ import {
   Download,
   SlidersHorizontal,
   LifeBuoy,
-  LogOut,
   PanelLeft,
   ChevronLeft,
   ChevronRight,
@@ -38,6 +37,8 @@ import {
 import { Overview, Stat } from "./Charts";
 import { workbook, compress, download } from "./exports";
 import Dialog from "./Dialog";
+import Login from "./Login";
+import { passwordProof } from "./password";
 import { workspaceUrl } from "./workspace";
 const sections = [
   ["Dashboard", LayoutDashboard],
@@ -200,6 +201,11 @@ function Pager({ n, page, setPage }) {
   ) : null;
 }
 export default function Desk() {
+  const [code] = useState(() =>
+    typeof window === "undefined"
+      ? null
+      : new URLSearchParams(location.hash.slice(1)).get("setup"),
+  );
   const [data, setData] = useState(),
     [err, setErr] = useState(""),
     [panel, setPanel] = useState(),
@@ -244,6 +250,10 @@ export default function Desk() {
       const state = await response.json();
       if (request !== requestId.current) return false;
       if (!response.ok) {
+        if (response.status === 403 && sample && !switching) {
+          remember(false);
+          return load(undefined, false);
+        }
         signin(response.status === 401);
         if ([401, 403].includes(response.status)) setData(null);
         throw Error(state.error);
@@ -267,7 +277,8 @@ export default function Desk() {
   useEffect(() => {
     if ("serviceWorker" in navigator && location.protocol === "https:")
       navigator.serviceWorker.register("/sw.js").catch(() => {});
-    load();
+    if (code) window.history.replaceState(null, "", "/");
+    else load();
     const key = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -290,6 +301,9 @@ export default function Desk() {
     return () => clearInterval(t);
   }, [data, panel]);
   function open(type, id, extra) {
+    if (pending.current) return;
+    // Freeze the current snapshot while confirming edits or deletions.
+    requestId.current++;
     warn("");
     setPanel({ type, id, extra });
     toggle(false);
@@ -337,6 +351,13 @@ export default function Desk() {
     setBusy(true);
     warn("");
     try {
+      if (action.type === "person" && action.password) {
+        action.proof = await passwordProof(action.username, action.password);
+      }
+      if (action.type === "deleteWorkspace") {
+        action.proof = await passwordProof(data.me.username, action.password);
+      }
+      delete action.password;
       const body = new FormData();
       body.set(
         "data",
@@ -355,24 +376,34 @@ export default function Desk() {
         headers: { "x-fielddesk": "1" },
       });
       if (!res.ok) {
+        if (res.status === 401) return location.replace("/");
         const issue = await res.json();
         throw Error(issue.error);
       }
       setPanel(null);
-      if (action.activate) go("Dashboard");
+      const cleared = action.type === "deleteWorkspace";
+      if (cleared) remember(true);
+      if (action.activate || cleared) go("Dashboard");
+      if (action.type === "delete") setPage(0);
       if (action.activate) remember(false);
       const loaded = await load(
         undefined,
-        action.activate ? false : data.sample,
+        cleared ? true : action.activate ? false : data.sample,
       );
       flash(
         !loaded
           ? "Saved. Refresh to see the latest changes."
-          : action.activate
-            ? "Live workspace ready"
-            : action.type === "report"
-              ? "Report submitted for review"
-              : "Changes saved",
+          : cleared
+            ? data.sample
+              ? "Demo reset"
+              : "Live workspace deleted"
+            : action.type === "delete"
+              ? "Record deleted"
+              : action.activate
+                ? "Live workspace ready"
+                : action.type === "report"
+                  ? "Report submitted for review"
+                  : "Changes saved",
       );
     } catch (e) {
       warn(e.message || "Unable to save. Please try again.");
@@ -381,6 +412,7 @@ export default function Desk() {
       pending.current = false;
     }
   }
+  if (code || (!data && sign)) return <Login code={code} />;
   if (!data)
     return (
       <main className="splash">
@@ -389,24 +421,9 @@ export default function Desk() {
         {err ? (
           <>
             <p>{err}</p>
-            {sign ? (
-              <a
-                className="btn primary"
-                href="/signin-with-chatgpt?return_to=/"
-                target="_top"
-              >
-                Sign in with ChatGPT
-              </a>
-            ) : (
-              <>
-                <button className="btn" onClick={() => load()}>
-                  Retry
-                </button>
-                <a href="/signout-with-chatgpt?return_to=/" target="_top">
-                  Switch account
-                </a>
-              </>
-            )}
+            <button className="btn" onClick={() => load()}>
+              Retry
+            </button>
           </>
         ) : (
           <p>Loading workspace…</p>
@@ -457,7 +474,7 @@ export default function Desk() {
     ),
     roster = people.filter(
       (p) =>
-        has(p.name, p.email, p.role, name(p.supervisor)) &&
+        has(p.name, p.username, p.role, name(p.supervisor)) &&
         (filter === "All" || p.role === filter),
     ),
     todayJobs = jobs

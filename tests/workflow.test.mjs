@@ -4,7 +4,7 @@ import { apply, scope } from "../app/engine.js";
 import { model, india, shift, due, short, demo } from "../app/model.js";
 test("Role restrictions, job, material, report, approval, partial payment and follow-up", () => {
   const db = {},
-    owner = { id: "owner", role: "Owner", email: "owner@example.com" },
+    owner = { id: "owner", role: "Owner", username: "owner" },
     day = india();
   const act = (user, a, photos) => {
     const updates = apply(db, user, a, photos);
@@ -16,7 +16,7 @@ test("Role restrictions, job, material, report, approval, partial payment and fo
       type: "person",
       name,
       role: supervisor ? "Technician" : "Supervisor",
-      email: name + "@example.com",
+      username: name,
       supervisor,
       active: true,
     });
@@ -173,4 +173,81 @@ test("Owner can revisit either workspace without resetting or renaming live reco
     workspaceUrl(false, { history: 1 }),
     "/api/desk?mode=live&history=1",
   );
+});
+
+import { deletion } from "../app/deletion.js";
+test("Deleting a report reverses stock, planned use and only its linked payment", () => {
+  const records = {
+    a: { kind: "item", name: "Cable", unit: "m", stock: 7, id: "a" },
+    j: {
+      kind: "job",
+      id: "j",
+      customer: "Test",
+      status: "Completed",
+      technician: "t",
+      plan: [],
+      seq: 1201,
+      paid: 100,
+    },
+    visit: {
+      kind: "report",
+      id: "visit",
+      job: "j",
+      at: "2026-01-02",
+      date: "2026-01-02",
+      used: [{ id: "a", qty: 3 }],
+      consumedPlan: [{ id: "a", qty: 2 }],
+      photos: ["live/1", "live/2"],
+      review: "Approved",
+    },
+    receipt: {
+      kind: "payment",
+      id: "receipt",
+      date: "2026-01-02",
+      job: "j",
+      ref: "visit",
+      amount: 65,
+    },
+    extra: {
+      kind: "payment",
+      id: "extra",
+      date: "2026-01-01",
+      job: "j",
+      amount: 35,
+    },
+  };
+  const { updates, photos } = deletion(records, "visit");
+  assert.deepEqual(photos, ["live/1", "live/2"]);
+  assert.equal(updates.a.stock, 10);
+  assert.equal(updates.j.paid, 35);
+  assert.deepEqual(updates.j.plan, [{ id: "a", qty: 2 }]);
+  assert.equal(updates.j.status, "In progress");
+  assert.equal(updates.receipt.kind, "deleted");
+  assert(!updates.extra);
+  assert.equal(records.a.stock, 7);
+  const job = deletion(records, "j").updates;
+  assert.equal(job.extra.kind, "deleted");
+  assert.equal(job.j.seq, 1201);
+  assert.equal(job.a.stock, 10);
+  const removed = deletion(records, "a").updates;
+  assert.equal(removed.visit.used[0].name, "Cable");
+  records.visit.review = "Pending";
+  assert.throws(() => deletion(records, "a"), /pending/);
+  assert(!deletion(records, "visit").updates.a);
+});
+test("Deleting a supervisor reassigns their team and open jobs without changing other teams", () => {
+  const records = demo(india());
+  const { updates } = deletion(records, "p0", "p1");
+  assert.equal(updates.p0.kind, "deleted");
+  assert.equal(updates.p4.supervisor, "p1");
+  assert(!updates.p7);
+  for (const j of model(records).jobs.filter(
+    (j) => j.supervisor === "p0" && j.status !== "Completed",
+  ))
+    assert.equal(updates[j.id].supervisor, "p1");
+  assert.throws(
+    () => deletion(records, "p0", "p4"),
+    /different active supervisor/,
+  );
+  assert.throws(() => deletion(records, "owner"), /unavailable/);
 });

@@ -45,7 +45,7 @@ export function scope(records, me) {
     }
   return out;
 }
-export function apply(records, me, a, photos) {
+export function apply(records, me, a, photos, lastJob = 1000) {
   const { jobs, people, reports } = model(records),
     owner = me.role === "Owner",
     manager = me.role !== "Technician",
@@ -87,7 +87,14 @@ export function apply(records, me, a, photos) {
     const data = z
       .object({
         name: txt,
-        email: z.string().trim().email().max(200).toLowerCase(),
+        username: z
+          .string()
+          .trim()
+          .toLowerCase()
+          .regex(
+            /^[a-z0-9][a-z0-9._-]{2,31}$/,
+            "Use a username of 3 to 32 letters, digits, dots, underscores or hyphens.",
+          ),
         role: z.enum(["Supervisor", "Technician"]),
         supervisor: z.string().default(""),
         active: z.boolean(),
@@ -96,13 +103,22 @@ export function apply(records, me, a, photos) {
     const old = a.id ? get(a.id, "person") : null;
     check(!old || old.role === data.role);
     check(
-      !people.some((p) => p.id !== old?.id && p.email === data.email) &&
-        me.email !== data.email,
-      "This email is already in use.",
+      !people.some((p) => p.id !== old?.id && p.username === data.username) &&
+        me.username !== data.username,
+      "This username is already in use.",
     );
     if (data.role === "Technician" && data.active) assign(data.supervisor);
     if (data.role === "Supervisor") data.supervisor = "";
-    if (old && (!data.active || old.supervisor !== data.supervisor)) {
+    if (old && data.active && !old.supervisor && data.supervisor) {
+      for (const job of jobs) {
+        if (
+          job.technician === old.id &&
+          !job.supervisor &&
+          job.status !== "Completed"
+        )
+          put({ ...job, supervisor: data.supervisor });
+      }
+    } else if (old && (!data.active || old.supervisor !== data.supervisor)) {
       check(
         !jobs.some(
           (j) =>
@@ -150,7 +166,7 @@ export function apply(records, me, a, photos) {
       .parse(a);
     assign(data.supervisor, data.technician);
     valid(data.plan);
-    const seq = (jobs[0]?.seq || 1000) + 1;
+    const seq = Math.max(jobs[0]?.seq || 1000, lastJob) + 1;
     put({
       ...data,
       kind: "job",
@@ -196,6 +212,7 @@ export function apply(records, me, a, photos) {
       check(r, "Report missing.");
       if (a.approve === true) {
         const plan = j.plan.map((l) => ({ ...l }));
+        const consumedPlan = [];
         for (const l of r.used) {
           const item = get(l.id, "item");
           check(
@@ -204,13 +221,22 @@ export function apply(records, me, a, photos) {
           );
           put({ ...item, stock: item.stock - l.qty });
           const line = plan.find((p) => p.id === l.id);
-          if (line) line.qty -= l.qty;
+          if (line) {
+            consumedPlan.push({ id: l.id, qty: Math.min(line.qty, l.qty) });
+            line.qty -= l.qty;
+          }
         }
         j.plan = plan.filter((l) => l.qty > 0);
         if (r.amount) pay(r.amount, r.paymentDate, r.method, r.by, r.id);
         j.status = r.outcome;
         j.next = r.next;
-        put({ ...r, review: "Approved", reviewer: me.id, reviewed: at });
+        put({
+          ...r,
+          consumedPlan,
+          review: "Approved",
+          reviewer: me.id,
+          reviewed: at,
+        });
       } else {
         j.status = "In progress";
         j.next = txt.parse(a.reason);
